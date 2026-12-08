@@ -435,7 +435,7 @@ export default function PosPage() {
                   : "border border-slate-200 bg-white text-slate-700"
               }`}
             >
-              All
+              {t("pos.allCategories")}
             </button>
             {(catalog?.categories ?? []).map((cat) => (
               <button
@@ -505,7 +505,7 @@ export default function PosPage() {
                 onClick={() => setCart([])}
                 className="text-xs font-medium text-red-600 hover:underline"
               >
-                Clear
+                {t("pos.clearCart")}
               </button>
             )}
           </div>
@@ -519,7 +519,7 @@ export default function PosPage() {
           <div className="my-3 flex-1 divide-y divide-slate-100 overflow-y-auto">
             {cart.length === 0 ? (
               <p className="py-10 text-center text-sm text-slate-400">
-                Tap items on the left to start billing.
+                {t("pos.emptyCartHint")}
               </p>
             ) : (
               cart.map((line) => (
@@ -549,7 +549,7 @@ export default function PosPage() {
                           ),
                         )
                       }
-                      placeholder="Kitchen note..."
+                      placeholder={t("pos.kitchenNotePlaceholder")}
                       className="flex-1 rounded border border-slate-200 px-2 py-1 text-xs"
                     />
                     <div className="inline-flex items-center rounded-lg border border-slate-200">
@@ -588,7 +588,7 @@ export default function PosPage() {
               <input
                 value={discountReason}
                 onChange={(e) => setDiscountReason(e.target.value)}
-                placeholder="Discount reason"
+                placeholder={t("pos.discountReasonPlaceholder")}
                 className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
               />
             </div>
@@ -634,7 +634,7 @@ export default function PosPage() {
                   {receipt.invoiceNumber}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Status: <strong className="text-slate-800">{receipt.status}</strong> · Paid:{" "}
+                  {t("pos.paymentStatus")}: <strong className="text-slate-800">{receipt.status}</strong> · {t("pos.paidAmount")}:{" "}
                   {formatCurrency(receipt.paidRupees, locale)} /{" "}
                   {formatCurrency(receipt.grandTotalRupees, locale)}
                 </p>
@@ -682,7 +682,7 @@ export default function PosPage() {
                     <input
                       value={payRef}
                       onChange={(e) => setPayRef(e.target.value)}
-                      placeholder="UPI UTR / Card Auth Reference"
+                      placeholder={t("pos.upiReferencePlaceholder")}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                     />
                     <label className="flex items-center gap-2 text-xs text-slate-700">
@@ -691,7 +691,7 @@ export default function PosPage() {
                         checked={upiConfirmed}
                         onChange={(e) => setUpiConfirmed(e.target.checked)}
                       />
-                      Confirmed on UPI Soundbox / EDC Terminal
+                      {t("pos.upiConfirmedLabel")}
                     </label>
                   </>
                 )}
@@ -701,7 +701,7 @@ export default function PosPage() {
                   disabled={busy}
                   className="min-h-[44px] w-full rounded-lg bg-brand px-4 py-2 text-sm font-bold text-white hover:bg-brand-hover"
                 >
-                  Record {payMethod} Payment
+                  {t("pos.recordPayment", { method: payMethod })}
                 </button>
               </form>
             ) : (
@@ -732,7 +732,7 @@ export default function PosPage() {
                   onClick={() => window.print()}
                   className="mt-2 min-h-[40px] w-full rounded-lg bg-slate-900 px-3 py-2 font-sans text-xs font-semibold text-white"
                 >
-                  Print Thermal Receipt
+                  {t("pos.printReceipt")}
                 </button>
               </div>
             )}

@@ -94,7 +94,18 @@
     "splitBill": "Split Bill",
     "fireKot": "Fire KOT",
     "collectPayment": "Collect Payment",
-    "outOfStock": "Out of Stock"
+    "outOfStock": "Out of Stock",
+    "allCategories": "All",
+    "clearCart": "Clear",
+    "emptyCartHint": "Tap items on the left to start billing.",
+    "kitchenNotePlaceholder": "Kitchen note...",
+    "discountReasonPlaceholder": "Discount reason",
+    "paymentStatus": "Status",
+    "paidAmount": "Paid",
+    "upiReferencePlaceholder": "UPI UTR / Card Auth Reference",
+    "upiConfirmedLabel": "Confirmed on UPI Soundbox / EDC Terminal",
+    "recordPayment": "Record {{method}} Payment",
+    "printReceipt": "Print Thermal Receipt"
   },
   "kds": {
     "queued": "Queued",

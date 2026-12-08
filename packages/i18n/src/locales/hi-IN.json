@@ -94,7 +94,18 @@
     "splitBill": "बिल विभाजित करें",
     "fireKot": "KOT भेजें",
     "collectPayment": "भुगतान प्राप्त करें",
-    "outOfStock": "स्टॉक समाप्त"
+    "outOfStock": "स्टॉक समाप्त",
+    "allCategories": "सभी",
+    "clearCart": "साफ़ करें",
+    "emptyCartHint": "बिलिंग शुरू करने के लिए बाईं ओर से आइटम चुनें।",
+    "kitchenNotePlaceholder": "किचन नोट...",
+    "discountReasonPlaceholder": "छूट का कारण",
+    "paymentStatus": "स्थिति",
+    "paidAmount": "भुगतान किया",
+    "upiReferencePlaceholder": "UPI UTR / कार्ड रेफरेंस नंबर",
+    "upiConfirmedLabel": "UPI साउंडबॉक्स / EDC मशीन पर पुष्टि हो गई",
+    "recordPayment": "{{method}} भुगतान दर्ज करें",
+    "printReceipt": "थर्मल रसीद प्रिंट करें"
   },
   "kds": {
     "queued": "कतार में",

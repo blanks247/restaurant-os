@@ -94,7 +94,18 @@
     "splitBill": "బిల్లు విభజించండి",
     "fireKot": "KOT పంపండి",
     "collectPayment": "చెల్లింపు స్వీకరించండి",
-    "outOfStock": "స్టాక్ లేదు"
+    "outOfStock": "స్టాక్ లేదు",
+    "allCategories": "అన్నీ",
+    "clearCart": "క్లియర్",
+    "emptyCartHint": "బిల్లింగ్ ప్రారంభించడానికి ఎడమ వైపు ఉన్న ఐటెమ్స్ నొక్కండి.",
+    "kitchenNotePlaceholder": "కిచెన్ నోట్...",
+    "discountReasonPlaceholder": "డిస్కౌంట్ కారణం",
+    "paymentStatus": "స్థితి",
+    "paidAmount": "చెల్లించినది",
+    "upiReferencePlaceholder": "UPI UTR / కార్డ్ రిఫరెన్స్ నంబర్",
+    "upiConfirmedLabel": "UPI సౌండ్‌బాక్స్ / EDC టెర్మినల్‌లో నిర్ధారించబడింది",
+    "recordPayment": "{{method}} చెల్లింపు నమోదు చేయండి",
+    "printReceipt": "థర్మల్ రసీదు ప్రింట్ చేయండి"
   },
   "kds": {
     "queued": "క్యూలో ఉంది",
