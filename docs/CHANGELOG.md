@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Added — Phase 5 Milestone 5.2 Completion (Hold/Resume UI, Split & Merge Bills, Full PG16 Coverage)
+- Implemented transactional, idempotent `POST /api/v1/orders/:id/split` (Split Bills) and transactional `POST /api/v1/orders/merge` (Merge Bills, marking source orders `CANCELLED` without hard-deletion and releasing unused tables) with outlet authorization and immutable audit logs.
+- Added Hold Bill (`F4`), Held/Open Bills Drawer, Resume Order, Split Bill item selector, and Merge Bills controls to `/pos` with full `en-IN`, `hi-IN`, and `te-IN` localization.
+- Expanded unit tests (`@restaurant-os/utils`: exclusive/inclusive 18% IGST) and live PostgreSQL 16 RLS tests (`pos-billing.rls.spec.ts`: Hold/Resume, Split Bills + idempotency, Merge Bills, `voidBill` with Manager PIN + paid-bill void guard, `CASH_IN`, `DELIVERY`, `PICKUP`, and `IGST 18%`).
+
 ### Added — Phase 5 Milestone 5.2 (Fast POS, Concurrent GST Invoicing, Split Payments, Refunds & Cash Shifts)
 - Implemented `RegisterShiftService` & `PosController` shift endpoints (`/shifts/open`, `/shifts/:id/cash-movement`, `/shifts/:id/close`) with blind-count reconciliation, automatic expected cash computation, and mandatory variance notes.
 - Implemented `PosBillingService` (`/orders`, `/orders/:id/hold`, `/orders/:id/resume`, `/orders/:id/finalize-bill`, `/bills/:id/payments`, `/bills/:id/void`, `/bills/:id/refund`):

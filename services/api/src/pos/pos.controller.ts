@@ -23,8 +23,10 @@ import {
   CloseShiftDto,
   CreateOrderDto,
   FinalizeBillDto,
+  MergeOrdersDto,
   OpenShiftDto,
   RefundBillDto,
+  SplitOrderDto,
   VoidBillDto,
 } from "./pos.dto";
 import { PosBillingService } from "./pos-billing.service";
@@ -127,6 +129,29 @@ export class PosController {
     @Req() req: TenantAuthenticatedRequest,
   ) {
     return { data: await this.billingService.setHoldStatus(req.user!, orderId, false) };
+  }
+
+  @Post("orders/:id/split")
+  @RequirePermissions(PERMISSIONS.POS_BILL_FINALIZE)
+  async splitOrder(
+    @Param("id") orderId: string,
+    @Body() dto: SplitOrderDto,
+    @Req() req: Request & TenantAuthenticatedRequest,
+  ) {
+    return {
+      data: await this.billingService.splitOrder(req.user!, orderId, dto, req.ip),
+    };
+  }
+
+  @Post("orders/merge")
+  @RequirePermissions(PERMISSIONS.POS_BILL_FINALIZE)
+  async mergeOrders(
+    @Body() dto: MergeOrdersDto,
+    @Req() req: Request & TenantAuthenticatedRequest,
+  ) {
+    return {
+      data: await this.billingService.mergeOrders(req.user!, dto, req.ip),
+    };
   }
 
   @Post("orders/:id/finalize-bill")

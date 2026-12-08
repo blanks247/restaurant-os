@@ -105,7 +105,13 @@
     "upiReferencePlaceholder": "UPI UTR / కార్డ్ రిఫరెన్స్ నంబర్",
     "upiConfirmedLabel": "UPI సౌండ్‌బాక్స్ / EDC టెర్మినల్‌లో నిర్ధారించబడింది",
     "recordPayment": "{{method}} చెల్లింపు నమోదు చేయండి",
-    "printReceipt": "థర్మల్ రసీదు ప్రింట్ చేయండి"
+    "printReceipt": "థర్మల్ రసీదు ప్రింట్ చేయండి",
+    "openHeldOrders": "హోల్డ్ / ఓపెన్ బిల్లులు ({{count}})",
+    "resumeOrder": "తిరిగి ప్రారంభించు",
+    "mergeSelected": "ఎంచుకున్నవి విలీనం ({{count}})",
+    "splitOrderTitle": "బిల్లు విభజించండి",
+    "confirmSplit": "ఎంచుకున్న ఐటెమ్స్ విభజించండి",
+    "noOpenOrders": "హోల్డ్ లేదా ఓపెన్ బిల్లులు లేవు."
   },
   "kds": {
     "queued": "క్యూలో ఉంది",

@@ -26,7 +26,9 @@ import type {
   CapturePaymentDto,
   CreateOrderDto,
   FinalizeBillDto,
+  MergeOrdersDto,
   RefundBillDto,
+  SplitOrderDto,
   VoidBillDto,
 } from "./pos.dto";
 
@@ -764,6 +766,238 @@ export class PosBillingService {
     });
 
     return refunded.refund;
+  }
+
+  /**
+   * Splits an unfinalized OPEN/HELD order into two separate orders by moving
+   * selected active items into a new order. Transactional & idempotent.
+   */
+  async splitOrder(
+    user: AuthenticatedTenantUser,
+    sourceOrderId: string,
+    dto: SplitOrderDto,
+    ipAddress?: string,
+  ) {
+    if (!dto.itemIds || dto.itemIds.length === 0) {
+      throw new BadRequestException({
+        code: "SPLIT_ITEMS_REQUIRED",
+        message: "Select at least one item to split into a new bill.",
+      });
+    }
+
+    const result = await withTenantContext(this.prisma, user.tenantId, async (tx) => {
+      // Idempotency check
+      const existingSplit = await tx.order.findFirst({
+        where: { idempotencyKey: dto.idempotencyKey },
+        include: { items: true },
+      });
+      if (existingSplit) {
+        const sourceOrder = await tx.order.findFirstOrThrow({
+          where: { id: sourceOrderId },
+          include: { items: true },
+        });
+        return { sourceOrder, newOrder: existingSplit, idempotentReplay: true };
+      }
+
+      const source = await tx.order.findFirst({
+        where: { id: sourceOrderId },
+        include: {
+          bill: true,
+          items: { where: { status: "ACTIVE" } },
+        },
+      });
+      if (!source) throw new NotFoundException("Source order not found.");
+      this.assertOutletAccess(user, source.outletId);
+
+      if (source.bill) {
+        throw new ConflictException({
+          code: "CANNOT_SPLIT_FINALIZED_BILL",
+          message: "Cannot split an order after its bill has been finalized.",
+        });
+      }
+      if (source.status !== "OPEN" && source.status !== "HELD") {
+        throw new ConflictException({
+          code: "ORDER_NOT_SPLITTABLE",
+          message: `Order in status ${source.status} cannot be split.`,
+        });
+      }
+
+      const requestedSet = new Set(dto.itemIds);
+      const validIds = source.items
+        .map((i) => i.id)
+        .filter((id) => requestedSet.has(id));
+
+      if (validIds.length === 0 || validIds.length >= source.items.length) {
+        throw new BadRequestException({
+          code: "INVALID_SPLIT_SELECTION",
+          message:
+            "Split must move at least one item and leave at least one item on the original order.",
+        });
+      }
+
+      const newOrder = await tx.order.create({
+        data: {
+          tenantId: user.tenantId,
+          outletId: source.outletId,
+          shiftId: source.shiftId,
+          tableId: source.tableId,
+          orderNumber: `${source.orderNumber}-S`,
+          idempotencyKey: dto.idempotencyKey,
+          orderType: source.orderType,
+          source: source.source,
+          status: source.status,
+          notes: `Split from ${source.orderNumber}`,
+          isDemo: source.isDemo,
+          createdBy: user.userId,
+        },
+      });
+
+      await tx.orderItem.updateMany({
+        where: { id: { in: validIds }, orderId: source.id },
+        data: { orderId: newOrder.id },
+      });
+
+      const [updatedSource, populatedNew] = await Promise.all([
+        tx.order.findFirstOrThrow({
+          where: { id: source.id },
+          include: { items: true },
+        }),
+        tx.order.findFirstOrThrow({
+          where: { id: newOrder.id },
+          include: { items: true },
+        }),
+      ]);
+
+      return {
+        sourceOrder: updatedSource,
+        newOrder: populatedNew,
+        idempotentReplay: false,
+      };
+    });
+
+    if (!result.idempotentReplay) {
+      await this.auditLog.record({
+        tenantId: user.tenantId,
+        outletId: result.sourceOrder.outletId,
+        actorUserId: user.userId,
+        action: "ORDER_SPLIT",
+        entityType: "order",
+        entityId: result.sourceOrder.id,
+        afterState: {
+          newOrderId: result.newOrder.id,
+          movedItemIds: dto.itemIds,
+        },
+        ipAddress,
+      });
+    }
+
+    return result;
+  }
+
+  /**
+   * Merges one or more unfinalized OPEN/HELD orders into a target order in the same outlet.
+   * Never hard-deletes merged source orders; marks them CANCELLED with an audit trail.
+   */
+  async mergeOrders(
+    user: AuthenticatedTenantUser,
+    dto: MergeOrdersDto,
+    ipAddress?: string,
+  ) {
+    const uniqueSources = Array.from(
+      new Set((dto.sourceOrderIds ?? []).filter((id) => id !== dto.targetOrderId)),
+    );
+    if (uniqueSources.length === 0) {
+      throw new BadRequestException({
+        code: "MERGE_SOURCES_REQUIRED",
+        message: "Provide at least one distinct source order to merge into the target order.",
+      });
+    }
+
+    const merged = await withTenantContext(this.prisma, user.tenantId, async (tx) => {
+      const target = await tx.order.findFirst({
+        where: { id: dto.targetOrderId },
+        include: { bill: true },
+      });
+      if (!target) throw new NotFoundException("Target order not found.");
+      this.assertOutletAccess(user, target.outletId);
+
+      if (target.bill) {
+        throw new ConflictException({
+          code: "CANNOT_MERGE_FINALIZED_BILL",
+          message: "Cannot merge into an order that already has a finalized bill.",
+        });
+      }
+
+      const sources = await tx.order.findMany({
+        where: { id: { in: uniqueSources } },
+        include: { bill: true },
+      });
+      if (sources.length !== uniqueSources.length) {
+        throw new NotFoundException("One or more source orders were not found.");
+      }
+
+      for (const src of sources) {
+        if (src.outletId !== target.outletId) {
+          throw new ForbiddenException({
+            code: "CROSS_OUTLET_MERGE_FORBIDDEN",
+            message: "Cannot merge orders belonging to different outlets.",
+          });
+        }
+        if (src.bill) {
+          throw new ConflictException({
+            code: "CANNOT_MERGE_FINALIZED_BILL",
+            message: `Order ${src.orderNumber} already has a finalized bill and cannot be merged.`,
+          });
+        }
+        if (src.status !== "OPEN" && src.status !== "HELD") {
+          throw new ConflictException({
+            code: "ORDER_NOT_MERGEABLE",
+            message: `Order ${src.orderNumber} in status ${src.status} cannot be merged.`,
+          });
+        }
+      }
+
+      // Move all active items onto target order
+      await tx.orderItem.updateMany({
+        where: { orderId: { in: uniqueSources }, status: "ACTIVE" },
+        data: { orderId: target.id },
+      });
+
+      // Mark merged source orders CANCELLED (never hard-deleted) & release unused tables
+      for (const src of sources) {
+        await tx.order.update({
+          where: { id: src.id },
+          data: {
+            status: "CANCELLED",
+            notes: `Merged into ${target.orderNumber}`,
+          },
+        });
+        if (src.tableId && src.tableId !== target.tableId) {
+          await tx.diningTable.updateMany({
+            where: { id: src.tableId },
+            data: { status: "AVAILABLE" },
+          });
+        }
+      }
+
+      return tx.order.findFirstOrThrow({
+        where: { id: target.id },
+        include: { items: true },
+      });
+    });
+
+    await this.auditLog.record({
+      tenantId: user.tenantId,
+      outletId: merged.outletId,
+      actorUserId: user.userId,
+      action: "ORDERS_MERGED",
+      entityType: "order",
+      entityId: merged.id,
+      afterState: { mergedSourceOrderIds: uniqueSources },
+      ipAddress,
+    });
+
+    return merged;
   }
 
   async listRecentOrders(user: AuthenticatedTenantUser, outletId: string) {

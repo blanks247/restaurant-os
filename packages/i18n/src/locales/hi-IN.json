@@ -105,7 +105,13 @@
     "upiReferencePlaceholder": "UPI UTR / कार्ड रेफरेंस नंबर",
     "upiConfirmedLabel": "UPI साउंडबॉक्स / EDC मशीन पर पुष्टि हो गई",
     "recordPayment": "{{method}} भुगतान दर्ज करें",
-    "printReceipt": "थर्मल रसीद प्रिंट करें"
+    "printReceipt": "थर्मल रसीद प्रिंट करें",
+    "openHeldOrders": "होल्ड / खुले बिल ({{count}})",
+    "resumeOrder": "फिर से खोलें",
+    "mergeSelected": "चयनित मर्ज करें ({{count}})",
+    "splitOrderTitle": "बिल विभाजित करें",
+    "confirmSplit": "चयनित आइटम अलग करें",
+    "noOpenOrders": "कोई होल्ड या खुला बिल नहीं है।"
   },
   "kds": {
     "queued": "कतार में",

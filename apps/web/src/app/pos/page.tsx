@@ -60,6 +60,22 @@ interface CartLine {
   notes: string;
 }
 
+interface OpenOrderRecord {
+  id: string;
+  orderNumber: string;
+  orderType: string;
+  status: string;
+  items: Array<{
+    id: string;
+    productId: string;
+    productNameSnapshot: string;
+    quantity: number;
+    unitPricePaise: number;
+    status: string;
+  }>;
+  bill?: { id: string } | null;
+}
+
 interface FinalizedReceipt {
   invoiceNumber: string;
   grandTotalRupees: number;
@@ -88,6 +104,12 @@ export default function PosPage() {
   const [discountRupees, setDiscountRupees] = useState("0");
   const [discountReason, setDiscountReason] = useState("");
   const [activeShiftId, setActiveShiftId] = useState<string | null>(null);
+  const [openOrders, setOpenOrders] = useState<OpenOrderRecord[]>([]);
+  const [ordersDrawerOpen, setOrdersDrawerOpen] = useState(false);
+  const [mergeSelectedIds, setMergeSelectedIds] = useState<string[]>([]);
+  const [splitTargetOrder, setSplitTargetOrder] = useState<OpenOrderRecord | null>(null);
+  const [splitItemIds, setSplitItemIds] = useState<string[]>([]);
+  const [resumedOrderId, setResumedOrderId] = useState<string | null>(null);
 
   // Checkout / Split Payment state
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
@@ -98,6 +120,24 @@ export default function PosPage() {
   const [receipt, setReceipt] = useState<FinalizedReceipt | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  async function refreshOpenOrders(outletId?: string) {
+    const oid = outletId ?? (await ensureActiveOutletId());
+    if (!oid) return;
+    try {
+      const orders = await apiRequest<OpenOrderRecord[]>(
+        `/api/v1/orders?outletId=${oid}`,
+        { locale },
+      );
+      setOpenOrders(
+        orders.filter(
+          (o) => !o.bill && (o.status === "OPEN" || o.status === "HELD"),
+        ),
+      );
+    } catch {
+      // ignore background list errors
+    }
+  }
 
   useEffect(() => {
     async function loadCatalogAndShift() {
@@ -119,6 +159,7 @@ export default function PosPage() {
         }
         const openShift = shifts.find((s) => s.status === "OPEN");
         setActiveShiftId(openShift?.id ?? null);
+        await refreshOpenOrders(outletId);
       } catch (err) {
         setFeedback(err instanceof Error ? err.message : "Failed to load POS catalog.");
       }
@@ -132,6 +173,9 @@ export default function PosPage() {
       if (e.key === "F2") {
         e.preventDefault();
         searchInputRef.current?.focus();
+      } else if (e.key === "F4" && cart.length > 0) {
+        e.preventDefault();
+        handleHoldCurrentCart();
       } else if (e.key === "F9" && cart.length > 0) {
         e.preventDefault();
         openPaymentFlow();
@@ -238,28 +282,153 @@ export default function PosPage() {
     );
   }
 
+  async function handleHoldCurrentCart() {
+    if (cart.length === 0) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const outletId = await ensureActiveOutletId();
+      const orderRes = await apiRequest<{ order: { id: string; orderNumber: string } }>(
+        "/api/v1/orders",
+        {
+          method: "POST",
+          locale,
+          body: {
+            outletId,
+            shiftId: activeShiftId ?? undefined,
+            tableId: orderType === "DINE_IN" && selectedTableId ? selectedTableId : undefined,
+            idempotencyKey: generateUuidV7(),
+            orderType,
+            items: cart.map((l) => ({
+              productId: l.product.id,
+              quantity: l.quantity,
+              kitchenNotes: l.notes || undefined,
+            })),
+          },
+        },
+      );
+      await apiRequest(`/api/v1/orders/${orderRes.order.id}/hold`, {
+        method: "PATCH",
+        locale,
+      });
+      setCart([]);
+      setResumedOrderId(null);
+      await refreshOpenOrders(outletId);
+      setFeedback(`Order ${orderRes.order.orderNumber} placed on hold.`);
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : "Failed to hold bill.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleResumeOrder(order: OpenOrderRecord) {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      if (order.status === "HELD") {
+        await apiRequest(`/api/v1/orders/${order.id}/resume`, {
+          method: "PATCH",
+          locale,
+        });
+      }
+      const productById = new Map((catalog?.products ?? []).map((p) => [p.id, p]));
+      const restored: CartLine[] = [];
+      for (const item of order.items.filter((i) => i.status === "ACTIVE")) {
+        const prod = productById.get(item.productId);
+        if (prod) {
+          restored.push({ product: prod, quantity: item.quantity, notes: "" });
+        }
+      }
+      setCart(restored);
+      setResumedOrderId(order.id);
+      setOrdersDrawerOpen(false);
+      await refreshOpenOrders();
+      setFeedback(`Resumed ${order.orderNumber}.`);
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : "Failed to resume order.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleConfirmSplit() {
+    if (!splitTargetOrder || splitItemIds.length === 0) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<{
+        sourceOrder: { orderNumber: string };
+        newOrder: { orderNumber: string };
+      }>(`/api/v1/orders/${splitTargetOrder.id}/split`, {
+        method: "POST",
+        locale,
+        body: {
+          idempotencyKey: generateUuidV7(),
+          itemIds: splitItemIds,
+        },
+      });
+      setSplitTargetOrder(null);
+      setSplitItemIds([]);
+      await refreshOpenOrders();
+      setFeedback(
+        `Split ${res.sourceOrder.orderNumber} into ${res.newOrder.orderNumber}.`,
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : "Failed to split bill.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleMergeSelected() {
+    if (mergeSelectedIds.length < 2) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const [targetOrderId, ...sourceOrderIds] = mergeSelectedIds;
+      const merged = await apiRequest<{ orderNumber: string }>("/api/v1/orders/merge", {
+        method: "POST",
+        locale,
+        body: { targetOrderId, sourceOrderIds },
+      });
+      setMergeSelectedIds([]);
+      await refreshOpenOrders();
+      setFeedback(`Merged ${sourceOrderIds.length + 1} orders into ${merged.orderNumber}.`);
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : "Failed to merge bills.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function openPaymentFlow() {
     if (cart.length === 0) return;
     setFeedback(null);
     setBusy(true);
     try {
-      const outletId = getActiveOutletId();
-      const orderRes = await apiRequest<{ order: { id: string } }>("/api/v1/orders", {
-        method: "POST",
-        locale,
-        body: {
-          outletId,
-          shiftId: activeShiftId ?? undefined,
-          tableId: orderType === "DINE_IN" && selectedTableId ? selectedTableId : undefined,
-          idempotencyKey: generateUuidV7(),
-          orderType,
-          items: cart.map((l) => ({
-            productId: l.product.id,
-            quantity: l.quantity,
-            kitchenNotes: l.notes || undefined,
-          })),
-        },
-      });
+      const outletId = await ensureActiveOutletId();
+      let targetOrderId = resumedOrderId;
+
+      if (!targetOrderId) {
+        const orderRes = await apiRequest<{ order: { id: string } }>("/api/v1/orders", {
+          method: "POST",
+          locale,
+          body: {
+            outletId,
+            shiftId: activeShiftId ?? undefined,
+            tableId: orderType === "DINE_IN" && selectedTableId ? selectedTableId : undefined,
+            idempotencyKey: generateUuidV7(),
+            orderType,
+            items: cart.map((l) => ({
+              productId: l.product.id,
+              quantity: l.quantity,
+              kitchenNotes: l.notes || undefined,
+            })),
+          },
+        });
+        targetOrderId = orderRes.order.id;
+      }
 
       const billRes = await apiRequest<{
         bill: {
@@ -273,7 +442,7 @@ export default function PosPage() {
           status: string;
           taxBreakdown: Array<{ name: string; ratePct: number; amountRupees: number }>;
         };
-      }>(`/api/v1/orders/${orderRes.order.id}/finalize-bill`, {
+      }>(`/api/v1/orders/${targetOrderId}/finalize-bill`, {
         method: "POST",
         locale,
         body: {
@@ -281,6 +450,9 @@ export default function PosPage() {
           discountReason: discountReason.trim() || undefined,
         },
       });
+
+      setResumedOrderId(null);
+      await refreshOpenOrders(outletId);
 
       setReceipt({
         billId: billRes.bill.id,
@@ -499,15 +671,30 @@ export default function PosPage() {
             <h2 className="text-base font-bold text-slate-900">
               {t("pos.currentOrder")} ({cart.reduce((s, l) => s + l.quantity, 0)})
             </h2>
-            {cart.length > 0 && (
+            <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setCart([])}
-                className="text-xs font-medium text-red-600 hover:underline"
+                onClick={() => {
+                  refreshOpenOrders();
+                  setOrdersDrawerOpen(true);
+                }}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
               >
-                {t("pos.clearCart")}
+                {t("pos.openHeldOrders", { count: openOrders.length })}
               </button>
-            )}
+              {cart.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCart([]);
+                    setResumedOrderId(null);
+                  }}
+                  className="text-xs font-medium text-red-600 hover:underline"
+                >
+                  {t("pos.clearCart")}
+                </button>
+              )}
+            </div>
           </div>
 
           {feedback && (
@@ -612,17 +799,181 @@ export default function PosPage() {
               <span>{formatCurrency(totals.grandTotalRupees, locale)}</span>
             </div>
 
-            <button
-              type="button"
-              disabled={busy || cart.length === 0}
-              onClick={openPaymentFlow}
-              className="mt-2 min-h-[48px] w-full rounded-xl bg-brand px-4 py-3 text-sm font-bold text-white shadow-sm hover:bg-brand-hover disabled:opacity-50"
-            >
-              {t("pos.collectPayment")} (F9)
-            </button>
+            <div className="mt-2 grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                disabled={busy || cart.length === 0}
+                onClick={handleHoldCurrentCart}
+                className="min-h-[48px] rounded-xl border border-slate-300 bg-white px-3 py-3 text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {t("pos.holdBill")} (F4)
+              </button>
+              <button
+                type="button"
+                disabled={busy || cart.length === 0}
+                onClick={openPaymentFlow}
+                className="col-span-2 min-h-[48px] rounded-xl bg-brand px-4 py-3 text-sm font-bold text-white shadow-sm hover:bg-brand-hover disabled:opacity-50"
+              >
+                {t("pos.collectPayment")} (F9)
+              </button>
+            </div>
           </div>
         </aside>
       </div>
+
+      {/* Held / Open Orders Drawer (Resume, Split & Merge Bills) */}
+      {ordersDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-lg font-bold text-slate-900">
+                {t("pos.openHeldOrders", { count: openOrders.length })}
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setOrdersDrawerOpen(false);
+                  setSplitTargetOrder(null);
+                }}
+                className="rounded-lg px-2 py-1 text-sm text-slate-500 hover:bg-slate-100"
+              >
+                ✕
+              </button>
+            </div>
+
+            {mergeSelectedIds.length >= 2 && (
+              <div className="mt-3">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleMergeSelected}
+                  className="min-h-[40px] w-full rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white"
+                >
+                  {t("pos.mergeSelected", { count: mergeSelectedIds.length })}
+                </button>
+              </div>
+            )}
+
+            {splitTargetOrder ? (
+              <div className="mt-4 space-y-3">
+                <h4 className="text-sm font-bold text-slate-900">
+                  {t("pos.splitOrderTitle")} — {splitTargetOrder.orderNumber}
+                </h4>
+                <div className="space-y-2">
+                  {splitTargetOrder.items
+                    .filter((i) => i.status === "ACTIVE")
+                    .map((item) => (
+                      <label
+                        key={item.id}
+                        className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                      >
+                        <span className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={splitItemIds.includes(item.id)}
+                            onChange={(e) =>
+                              setSplitItemIds((prev) =>
+                                e.target.checked
+                                  ? [...prev, item.id]
+                                  : prev.filter((id) => id !== item.id),
+                              )
+                            }
+                          />
+                          {item.quantity}x {item.productNameSnapshot}
+                        </span>
+                        <span className="font-semibold">
+                          {formatCurrency(
+                            paiseToRupees(item.unitPricePaise * item.quantity),
+                            locale,
+                          )}
+                        </span>
+                      </label>
+                    ))}
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSplitTargetOrder(null);
+                      setSplitItemIds([]);
+                    }}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || splitItemIds.length === 0}
+                    onClick={handleConfirmSplit}
+                    className="flex-1 rounded-lg bg-brand px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
+                  >
+                    {t("pos.confirmSplit")}
+                  </button>
+                </div>
+              </div>
+            ) : openOrders.length === 0 ? (
+              <p className="py-8 text-center text-sm text-slate-500">
+                {t("pos.noOpenOrders")}
+              </p>
+            ) : (
+              <div className="mt-4 space-y-2.5">
+                {openOrders.map((ord) => (
+                  <div
+                    key={ord.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3 text-sm"
+                  >
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={mergeSelectedIds.includes(ord.id)}
+                        onChange={(e) =>
+                          setMergeSelectedIds((prev) =>
+                            e.target.checked
+                              ? [...prev, ord.id]
+                              : prev.filter((id) => id !== ord.id),
+                          )
+                        }
+                      />
+                      <div>
+                        <div className="font-semibold text-slate-900">
+                          {ord.orderNumber}{" "}
+                          <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                            {ord.status}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          {ord.orderType} · {ord.items.length} items
+                        </div>
+                      </div>
+                    </label>
+                    <div className="flex gap-1.5">
+                      {ord.items.length >= 2 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSplitTargetOrder(ord);
+                            setSplitItemIds([]);
+                          }}
+                          className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold text-slate-700"
+                        >
+                          {t("pos.splitBill")}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleResumeOrder(ord)}
+                        className="rounded-lg bg-brand px-2.5 py-1 text-xs font-semibold text-white"
+                      >
+                        {t("pos.resumeOrder")}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Split Payment & Thermal Receipt Modal */}
       {paymentModalOpen && receipt && (

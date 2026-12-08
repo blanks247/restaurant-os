@@ -105,7 +105,13 @@
     "upiReferencePlaceholder": "UPI UTR / Card Auth Reference",
     "upiConfirmedLabel": "Confirmed on UPI Soundbox / EDC Terminal",
     "recordPayment": "Record {{method}} Payment",
-    "printReceipt": "Print Thermal Receipt"
+    "printReceipt": "Print Thermal Receipt",
+    "openHeldOrders": "Held / Open Bills ({{count}})",
+    "resumeOrder": "Resume",
+    "mergeSelected": "Merge Selected ({{count}})",
+    "splitOrderTitle": "Split Bill",
+    "confirmSplit": "Split Selected Items",
+    "noOpenOrders": "No held or open unbilled orders."
   },
   "kds": {
     "queued": "Queued",

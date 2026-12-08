@@ -1,4 +1,8 @@
-import { BadRequestException, ForbiddenException } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+} from "@nestjs/common";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PrismaClient, withTenantContext } from "@restaurant-os/database";
 import { RoleCode, type AuthenticatedTenantUser } from "@restaurant-os/types";
@@ -38,7 +42,9 @@ describe("Live PostgreSQL 16: Milestone 5.2 Concurrent Billing, Payments, Shifts
   let outletAId = "";
   let outletBId = "";
   let productAId = "";
+  let productBId = "";
   let tableAId = "";
+  let tableBId = "";
 
   let authService: AuthService;
   let onboardingService: OnboardingService;
@@ -109,9 +115,12 @@ describe("Live PostgreSQL 16: Milestone 5.2 Concurrent Billing, Payments, Shifts
     await onboardingService.importSampleData(ownerA, outletAId);
     const snap = await menuService.getCatalogSnapshot(ownerA, outletAId);
     const chickenBurger = snap.snapshot.products.find((p) => p.shortCode === "CB1");
-    if (!chickenBurger) throw new Error("Sample product CB1 not found");
+    const coldCoffee = snap.snapshot.products.find((p) => p.shortCode === "CC1");
+    if (!chickenBurger || !coldCoffee) throw new Error("Sample products CB1/CC1 not found");
     productAId = chickenBurger.id; // ₹180 Chicken Burger + 5% GST
+    productBId = coldCoffee.id; // ₹120 Cold Coffee + 5% GST
     tableAId = snap.snapshot.tables[0].id;
+    tableBId = snap.snapshot.tables[1].id;
   });
 
   afterAll(async () => {
@@ -195,6 +204,11 @@ describe("Live PostgreSQL 16: Milestone 5.2 Concurrent Billing, Payments, Shifts
       amountRupees: 300,
       reason: "Bought milk and ice",
     });
+    await shiftService.recordCashMovement(cashierA, shift.id, {
+      movementType: "CASH_IN",
+      amountRupees: 500,
+      reason: "Mid-day change float top-up",
+    });
 
     // 2. Create Dine-In Order (2x ₹180 = ₹360 + 5% GST = ₹378.00)
     const ord = await billingService.createOrder(cashierA, {
@@ -272,17 +286,22 @@ describe("Live PostgreSQL 16: Milestone 5.2 Concurrent Billing, Payments, Shifts
     expect(refund.approvedBy).toBe(ownerA.userId);
     expect(refund.processedBy).toBe(cashierA.userId);
 
-    // 6. Close Shift: Expected Cash = 2000 (float) + 200 (cash sale) - 300 (cash out) - 50 (cash refund) = 1850
+    // 6. Close Shift: Expected Cash = 2000 (float) + 200 (cash sale) + 500 (cash in) - 300 (cash out) - 50 (cash refund) = 2350
     await expect(
-      shiftService.closeShift(cashierA, shift.id, { actualCashRupees: 1840 }),
+      shiftService.closeShift(cashierA, shift.id, { actualCashRupees: 2340 }),
     ).rejects.toThrow(BadRequestException); // Missing variance note!
 
     const closed = await shiftService.closeShift(cashierA, shift.id, {
-      actualCashRupees: 1840,
+      actualCashRupees: 2340,
       varianceNote: "₹10 coin shortage",
     });
-    expect(closed.expectedCashRupees).toBe(1850);
+    expect(closed.expectedCashRupees).toBe(2350);
     expect(closed.varianceRupees).toBe(-10);
+
+    // Voiding a PAID bill must be rejected (409)
+    await expect(
+      billingService.voidBill(ownerA, bill.id, { reason: "Attempt void paid" }),
+    ).rejects.toThrow(ConflictException);
 
     // 7. Cross-tenant RLS isolation: Tenant B sees 0 of Tenant A's financial records
     expect(await shiftService.listShifts(ownerB, outletBId)).toHaveLength(0);
@@ -291,5 +310,112 @@ describe("Live PostgreSQL 16: Milestone 5.2 Concurrent Billing, Payments, Shifts
       tx.bill.findMany(),
     );
     expect(bBills).toHaveLength(0);
+  });
+
+  it("verifies Hold/Resume, Split Bills (with idempotency), Merge Bills, voidBill (Manager PIN), DELIVERY/PICKUP, and IGST 18%", async () => {
+    // 1. DELIVERY order -> Hold -> Resume
+    const deliv = await billingService.createOrder(cashierA, {
+      outletId: outletAId,
+      idempotencyKey: `deliv-${suffix}`,
+      orderType: "DELIVERY",
+      items: [
+        { productId: productAId, quantity: 1 }, // ₹180
+        { productId: productBId, quantity: 1 }, // ₹120
+      ],
+    });
+    expect(deliv.order.orderType).toBe("DELIVERY");
+
+    const held = await billingService.setHoldStatus(cashierA, deliv.order.id, true);
+    expect(held.status).toBe("HELD");
+    const resumed = await billingService.setHoldStatus(cashierA, deliv.order.id, false);
+    expect(resumed.status).toBe("OPEN");
+
+    // 2. Split Bill: move 2nd item into a new order (idempotency verified)
+    const splitKey = `split-${suffix}`;
+    const itemToMove = deliv.order.items[1].id;
+    const splitRes = await billingService.splitOrder(cashierA, deliv.order.id, {
+      idempotencyKey: splitKey,
+      itemIds: [itemToMove],
+    });
+    expect(splitRes.idempotentReplay).toBe(false);
+    expect(splitRes.sourceOrder.items).toHaveLength(1);
+    expect(splitRes.newOrder.items).toHaveLength(1);
+
+    const splitReplay = await billingService.splitOrder(cashierA, deliv.order.id, {
+      idempotencyKey: splitKey,
+      itemIds: [itemToMove],
+    });
+    expect(splitReplay.idempotentReplay).toBe(true);
+    expect(splitReplay.newOrder.id).toBe(splitRes.newOrder.id);
+
+    // Finalize both split orders into 2 distinct GST invoices
+    const bill1 = await billingService.finalizeBill(cashierA, splitRes.sourceOrder.id, {});
+    const bill2 = await billingService.finalizeBill(cashierA, splitRes.newOrder.id, {});
+    expect(bill1.bill.invoiceNumber).not.toBe(bill2.bill.invoiceNumber);
+
+    // 3. voidBill on unpaid bill2: Cashier without Manager PIN -> 403; with Manager PIN -> VOIDED
+    await expect(
+      billingService.voidBill(cashierA, bill2.bill.id, { reason: "Customer left" }),
+    ).rejects.toThrow(ForbiddenException);
+
+    const voided = await billingService.voidBill(cashierA, bill2.bill.id, {
+      reason: "Customer cancelled",
+      managerOverridePin: "9999",
+    });
+    expect(voided.status).toBe("VOIDED");
+    expect(voided.voidedBy).toBe(ownerA.userId);
+    expect(voided.voidReason).toBe("Customer cancelled");
+
+    // 4. Merge Bills: merge 2 separate DINE_IN table orders into 1 combined bill
+    const ordT1 = await billingService.createOrder(ownerA, {
+      outletId: outletAId,
+      tableId: tableAId,
+      idempotencyKey: `merge-t1-${suffix}`,
+      orderType: "DINE_IN",
+      items: [{ productId: productAId, quantity: 1 }], // ₹180
+    });
+    const ordT2 = await billingService.createOrder(ownerA, {
+      outletId: outletAId,
+      tableId: tableBId,
+      idempotencyKey: `merge-t2-${suffix}`,
+      orderType: "DINE_IN",
+      items: [{ productId: productBId, quantity: 1 }], // ₹120
+    });
+
+    const mergedOrder = await billingService.mergeOrders(ownerA, {
+      targetOrderId: ordT1.order.id,
+      sourceOrderIds: [ordT2.order.id],
+    });
+    expect(mergedOrder.items).toHaveLength(2);
+
+    const mergedBill = await billingService.finalizeBill(ownerA, mergedOrder.id, {});
+    // Combined ₹180 + ₹120 = ₹300 + 5% GST = ₹315.00
+    expect(mergedBill.bill.grandTotalRupees).toBe(315);
+
+    // 5. PICKUP order with 18% IGST tax group
+    const igstGroup = await menuService.createTaxGroup(ownerA, {
+      name: "IGST 18%",
+      isInclusive: false,
+      components: [{ name: "IGST", ratePct: 18 }],
+    });
+    const cats = await menuService.listCategories(ownerA);
+    const igstProd = await menuService.createProduct(ownerA, {
+      categoryId: cats[0].id,
+      taxGroupId: igstGroup.id,
+      nameI18n: { "en-IN": "Catering Combo Box" },
+      basePriceRupees: 1000,
+    });
+    const pickupOrd = await billingService.createOrder(ownerA, {
+      outletId: outletAId,
+      idempotencyKey: `pickup-igst-${suffix}`,
+      orderType: "PICKUP",
+      items: [{ productId: igstProd.id, quantity: 1 }],
+    });
+    expect(pickupOrd.order.orderType).toBe("PICKUP");
+
+    const igstBill = await billingService.finalizeBill(ownerA, pickupOrd.order.id, {});
+    expect(igstBill.bill.subtotalRupees).toBe(1000);
+    expect(igstBill.bill.taxTotalRupees).toBe(180);
+    expect(igstBill.bill.grandTotalRupees).toBe(1180);
   });
 });

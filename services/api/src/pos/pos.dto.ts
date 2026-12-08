@@ -184,3 +184,22 @@ export class RefundBillDto {
   @Matches(/^\d{4,6}$/)
   managerOverridePin?: string;
 }
+
+export class SplitOrderDto {
+  @IsString()
+  @MinLength(6)
+  idempotencyKey!: string;
+
+  @IsArray()
+  @IsString({ each: true })
+  itemIds!: string[];
+}
+
+export class MergeOrdersDto {
+  @IsString()
+  targetOrderId!: string;
+
+  @IsArray()
+  @IsString({ each: true })
+  sourceOrderIds!: string[];
+}
