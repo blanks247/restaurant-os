@@ -1,0 +1,63 @@
+{
+  "app": {
+    "name": "RestaurantOS",
+    "tagline": "संपूर्ण रेस्टोरेंट ऑपरेटिंग सिस्टम",
+    "online": "ऑनलाइन",
+    "offline": "ऑफ़लाइन मोड",
+    "syncing": "{{count}} बिल सिंक हो रहे हैं...",
+    "queuedBills": "{{count}} बिल ऑफ़लाइन कतार में हैं",
+    "comingSoon": "जल्द आ रहा है",
+    "demoBadge": "डेमो डेटा"
+  },
+  "auth": {
+    "signIn": "साइन इन करें",
+    "signOut": "साइन आउट",
+    "emailOrPhone": "ईमेल या फ़ोन नंबर",
+    "password": "पासवर्ड",
+    "staffPin": "स्टाफ पिन",
+    "switchStaff": "स्टाफ बदलें",
+    "invalidCredentials": "अमान्य विवरण। कृपया पुनः प्रयास करें।"
+  },
+  "nav": {
+    "dashboard": "डैशबोर्ड",
+    "pos": "पीओएस बिलिंग",
+    "tables": "टेबल",
+    "kds": "किचन (KDS)",
+    "orders": "ऑर्डर और बिल",
+    "shifts": "कैश शिफ्ट",
+    "menu": "मेनू",
+    "inventory": "इन्वेंट्री",
+    "recipes": "रेसिपी और लागत",
+    "purchases": "खरीदारी",
+    "finance": "वित्त और खर्च",
+    "reports": "रिपोर्ट्स",
+    "staff": "स्टाफ और भूमिकाएँ",
+    "settings": "सेटिंग्स"
+  },
+  "pos": {
+    "dineIn": "डाइन-इन",
+    "takeaway": "टेकअवे",
+    "delivery": "डिलीवरी",
+    "pickup": "पिकअप",
+    "searchPlaceholder": "आइटम खोजें या बारकोड स्कैन करें...",
+    "currentOrder": "वर्तमान ऑर्डर",
+    "subtotal": "उप-योग",
+    "discount": "छूट",
+    "tax": "जीएसटी (GST)",
+    "grandTotal": "कुल योग",
+    "holdBill": "बिल होल्ड करें",
+    "splitBill": "बिल विभाजित करें",
+    "fireKot": "KOT भेजें",
+    "collectPayment": "भुगतान प्राप्त करें",
+    "outOfStock": "स्टॉक समाप्त"
+  },
+  "kds": {
+    "queued": "कतार में",
+    "preparing": "तैयार हो रहा है",
+    "ready": "तैयार है",
+    "served": "परोसा गया",
+    "startPreparing": "तैयारी शुरू करें",
+    "markReady": "तैयार चिह्नित करें",
+    "cancelled": "रद्द किया गया"
+  }
+}
