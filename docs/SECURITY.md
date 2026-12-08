@@ -1,0 +1,51 @@
+# RestaurantOS — Security Architecture & RBAC Permission Matrix
+
+**Document Status:** v1.0 (Phase 2 — Architecture)
+
+---
+
+## 1. Security Controls & Threat Mitigation
+
+| Area | Implementation Standard |
+| :--- | :--- |
+| **Tenant Isolation** | Server-side JWT tenant derivation + Prisma tenant middleware + PostgreSQL Row-Level Security (RLS) on every tenant table. Explicitly verified by automated cross-tenant penetration tests in CI. |
+| **Authentication** | Passwords hashed with `Argon2id` (memory-hard). Short-lived JWT Access Tokens (15 min) + Rotating Refresh Tokens (30 days, reuse detection revokes entire token family). Staff POS PINs hashed per-outlet with brute-force lockout (5 failed attempts → 5 min cooldown). |
+| **Authorization** | Deny-by-default NestJS `@RequirePermissions(...)` guard on every controller method, plus outlet-scope validation (`OutletAccessGuard`). Frontend hides UI only for UX; backend enforces all rules. |
+| **Input Validation** | Strict DTO validation via `class-validator` / `zod` with `whitelist: true` and `forbidNonWhitelisted: true`. Parameterized queries only (zero string-interpolated SQL). |
+| **Rate Limiting** | Redis-backed sliding window rate limits: Auth endpoints (10 req/min/IP), Standard API (300 req/min/user), POS Sync (120 req/min/terminal). |
+| **Data Protection** | TLS 1.3 in transit; AWS RDS AES-256 encryption at rest; S3 server-side encryption (SSE-S3) with private buckets and short-lived pre-signed URLs. |
+| **Audit & Logging** | Structured JSON logs with automatic redaction of `password`, `pin`, `token`, `authorization`, `gstin`, and `phone` PII. Immutable `audit_logs` table records actor, before/after JSON diffs, and IP for all sensitive operations. |
+| **Secrets Management** | Zero secrets in Git. Local dev uses `.env` (gitignored); staging/prod use AWS Secrets Manager. |
+| **Super Admin Privacy** | Super admins manage tenant lifecycle/billing without access to tenant sales/customer tables. Support access requires an explicit owner-approved, time-limited (2 hr) impersonation session logged in both `platform_audit_logs` and tenant `audit_logs`. |
+
+---
+
+## 2. User Roles & Permission Matrix (Task 7)
+
+Permissions are granular and configurable per tenant. Below are the 7 system-seeded default roles:
+
+**Legend:** `✅ Full` | `🔒 Scoped / Approval` | `👁️ Read-Only` | `❌ Denied`
+
+| Module / Capability | Owner | Manager | Cashier | Waiter | Kitchen | Inventory Mgr | Accountant |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Tenant & Billing Settings** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | 👁️ |
+| **Multi-Outlet Management** | ✅ | 🔒 *(Assigned)* | ❌ | ❌ | ❌ | 🔒 *(Assigned)* | 👁️ |
+| **Staff & Role Management** | ✅ | 🔒 *(Non-Owner)* | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Menu & Pricing Edit** | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | 👁️ |
+| **Item Out-of-Stock (86'd) Toggle** | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ❌ |
+| **POS: Create Order & Fire KOT** | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
+| **POS: Finalize Bill & Take Payment** | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| **POS: Apply Discount (≤ Role Cap)** | ✅ *(100%)* | ✅ *(25%)* | 🔒 *(10%)* | ❌ | ❌ | ❌ | ❌ |
+| **POS: Void Bill / Issue Refund** | ✅ | ✅ *(Logged)* | 🔒 *(Mgr PIN)* | ❌ | ❌ | ❌ | ❌ |
+| **Cash Register Shift Open/Close** | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | 👁️ |
+| **KDS: View & Update Prep Status** | ✅ | ✅ | 👁️ | 👁️ | ✅ | ❌ | ❌ |
+| **Inventory: View Stock & Ledger** | ✅ | ✅ | ❌ | ❌ | 👁️ | ✅ | 👁️ |
+| **Inventory: GRN / Wastage / Audit** | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ |
+| **Recipes & Food Costing** | ✅ | ✅ | ❌ | ❌ | 👁️ *(Steps only)* | ✅ | 👁️ |
+| **Suppliers & Purchase Orders** | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | 👁️ |
+| **Expenses & Vendor Payments** | ✅ | 🔒 *(Petty cash)* | ❌ | ❌ | ❌ | ❌ | ✅ |
+| **Financial & GST Reports / Export** | ✅ | 🔒 *(Outlet)* | ❌ | ❌ | ❌ | ❌ | ✅ |
+| **AI Business Assistant** | ✅ | 🔒 *(Outlet)* | ❌ | ❌ | ❌ | 🔒 *(Inv only)* | 🔒 *(Fin only)* |
+| **Audit Logs** | ✅ | 👁️ *(Outlet)* | ❌ | ❌ | ❌ | ❌ | 👁️ |
+
+> **Note:** Kitchen staff viewing Recipes see **preparation instructions and portion quantities only** — ingredient unit costs and profit margins are stripped at the API DTO layer so sensitive financial data is never exposed to unauthorized roles.
