@@ -164,6 +164,9 @@ describe("Auth Security, Refresh Rotation, CSRF, Rate Limiting & PIN Outlet Auth
       $transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) =>
         cb({
           $executeRaw: vi.fn(async () => 1),
+          outlet: {
+            findMany: vi.fn(async () => [{ id: outletA }]),
+          },
           refreshToken: {
             findFirst: vi.fn(async ({ where }: { where: { id: string } }) => {
               if (where.id === "rt-1") {

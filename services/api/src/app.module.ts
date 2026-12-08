@@ -9,6 +9,9 @@ import { OnboardingController } from "./onboarding/onboarding.controller";
 import { OnboardingService } from "./onboarding/onboarding.service";
 import { OperationsController } from "./operations/operations.controller";
 import { OperationsService } from "./operations/operations.service";
+import { PosBillingService } from "./pos/pos-billing.service";
+import { PosController } from "./pos/pos.controller";
+import { RegisterShiftService } from "./pos/register-shift.service";
 import { AuditLogService } from "./security/audit-log.service";
 import { CsrfGuard } from "./security/csrf.guard";
 import { RateLimiterService } from "./security/rate-limiter.service";
@@ -22,6 +25,7 @@ import { PermissionsGuard, TenantAuthGuard } from "./security/tenant-auth.guard"
     OnboardingController,
     OperationsController,
     MenuController,
+    PosController,
   ],
   providers: [
     {
@@ -38,6 +42,8 @@ import { PermissionsGuard, TenantAuthGuard } from "./security/tenant-auth.guard"
     OnboardingService,
     OperationsService,
     MenuService,
+    RegisterShiftService,
+    PosBillingService,
   ],
 })
 export class AppModule {}

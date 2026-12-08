@@ -26,6 +26,21 @@ export function getActiveOutletId(): string {
   return window.sessionStorage.getItem(OUTLET_STORAGE_KEY) ?? "";
 }
 
+export async function ensureActiveOutletId(): Promise<string> {
+  const existing = getActiveOutletId();
+  if (existing) return existing;
+  try {
+    const outlets = await apiRequest<Array<{ id: string }>>("/api/v1/outlets");
+    const firstId = outlets[0]?.id ?? "";
+    if (firstId && typeof window !== "undefined") {
+      window.sessionStorage.setItem(OUTLET_STORAGE_KEY, firstId);
+    }
+    return firstId;
+  } catch {
+    return "";
+  }
+}
+
 export function clearSession(): void {
   if (typeof window === "undefined") return;
   window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);

@@ -7,10 +7,12 @@ import { DexieOutboxAdapter, OfflineOutboxManager } from "@restaurant-os/offline
 import { LanguageSwitcher, useLocale } from "./locale-provider";
 
 const NAV_ITEMS = [
-  { href: "/onboarding", key: "nav.onboarding" },
+  { href: "/pos", key: "nav.pos" },
+  { href: "/shifts", key: "nav.shifts" },
   { href: "/menu", key: "nav.menu" },
   { href: "/tables", key: "nav.tables" },
   { href: "/staff", key: "nav.staff" },
+  { href: "/onboarding", key: "nav.onboarding" },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {

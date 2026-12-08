@@ -5,6 +5,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Added — Phase 5 Milestone 5.2 (Fast POS, Concurrent GST Invoicing, Split Payments, Refunds & Cash Shifts)
+- Implemented `RegisterShiftService` & `PosController` shift endpoints (`/shifts/open`, `/shifts/:id/cash-movement`, `/shifts/:id/close`) with blind-count reconciliation, automatic expected cash computation, and mandatory variance notes.
+- Implemented `PosBillingService` (`/orders`, `/orders/:id/hold`, `/orders/:id/resume`, `/orders/:id/finalize-bill`, `/bills/:id/payments`, `/bills/:id/void`, `/bills/:id/refund`):
+  - Concurrency-safe atomic outlet/FY invoice numbering (`outlet_invoice_sequences` UPSERT row lock).
+  - Exact integer-paise GST calculation (`CGST`/`SGST`/`IGST`, inclusive/exclusive) via `@restaurant-os/utils`.
+  - Split/partial/failed payment handling with strict UPI/Card verification (unverified `PENDING_CONFIRMATION`/`FAILED`/`OFFLINE_RECORDED` never advance bill to `PAID`) and idempotency deduplication.
+  - Role-capped discounts + rate-limited Manager PIN override for discounts, voids, and refunds with mandatory reason codes and immutable audit logs.
+- Fixed Owner `allowedOutletIds` population on `login()`/`refresh()` and added `ensureActiveOutletId()` fallback in `apps/web` (caught during live browser verification).
+- Built responsive multilingual `/pos` (split-screen POS, `F2`/`F9` shortcuts, mid-cart `EN`/`HI`/`TE` switching with zero cart loss, split-payment modal, 80mm thermal receipt preview) and `/shifts` screens.
+- Verified with 29/29 unit tests, 11/11 live PostgreSQL 16 RLS/concurrent-billing tests, and live browser end-to-end POS verification in English and Telugu.
+
 ### Added — Phase 5 Milestone 5.1 (Schema, FORCE RLS, Onboarding, Menu, Tables, Stations & Staff)
 - Added 20 tenant-scoped Phase 5 tables to `schema.prisma` and deterministic SQL migration `20261208100000_phase5_core_operations` with composite `(tenant_id, id)` foreign keys, concurrency-safe `outlet_invoice_sequences`, `PaymentVerificationStatus`, and `is_demo` separation flags.
 - Added `20261208100001_phase5_rls_policies` enabling `FORCE ROW LEVEL SECURITY` on all 20 new tables plus `prevent_financial_hard_delete()` PostgreSQL trigger blocking hard deletion of non-demo `orders`/`bills`.
