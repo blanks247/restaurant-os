@@ -6,7 +6,13 @@ import {
 } from "@nestjs/common";
 import { createHash, randomBytes, randomUUID } from "crypto";
 import * as jwt from "jsonwebtoken";
-import { PrismaClient, withTenantContext } from "@restaurant-os/database";
+import {
+  PrismaClient,
+  authEmailExists,
+  authResolveLoginTenant,
+  authResolveRefreshTokenTenant,
+  withTenantContext,
+} from "@restaurant-os/database";
 import {
   DEFAULT_LOCALE,
   PERMISSIONS,
@@ -78,10 +84,9 @@ export class AuthService {
     const locale: SupportedLocale = dto.preferredLocale ?? DEFAULT_LOCALE;
     const passwordHash = await hashSecret(dto.password);
 
-    const existingOwner = await this.prisma.user.findFirst({
-      where: { email: normalizedEmail, deletedAt: null },
-    });
-    if (existingOwner) {
+    // Narrow SECURITY DEFINER boolean check — zero user data exposed outside RLS
+    const alreadyExists = await authEmailExists(this.prisma, normalizedEmail);
+    if (alreadyExists) {
       throw new ConflictException({
         code: "EMAIL_ALREADY_REGISTERED",
         message: "An account with this email already exists.",
@@ -130,7 +135,7 @@ export class AuthService {
         });
       }
 
-      // Set transaction-local RLS tenant context for tenant-scoped inserts
+      // Set transaction-local RLS tenant context for all tenant-scoped inserts
       await tx.$executeRaw`SELECT set_config('app.current_tenant_id', ${tenant.id}, true)`;
 
       const restaurant = await tx.restaurant.create({
@@ -232,31 +237,12 @@ export class AuthService {
     const email = dto.email.trim().toLowerCase();
     const rateKey = `login:${ipAddress ?? "unknown"}:${email}`;
 
-    this.rateLimiter.checkLimit({
-      key: rateKey,
-      maxAttempts: 5,
-      windowMs: 5 * 60 * 1000,
-      lockoutMs: 10 * 60 * 1000,
-    });
+    // Check lock without incrementing failure count (each failure counted exactly once)
+    this.rateLimiter.assertNotLocked(rateKey);
 
-    const user = await this.prisma.user.findFirst({
-      where: {
-        email,
-        deletedAt: null,
-        isActive: true,
-        ...(dto.tenantSlug ? { tenant: { slug: dto.tenantSlug } } : {}),
-      },
-      include: {
-        tenant: true,
-        outletRoles: {
-          include: {
-            role: { include: { rolePermissions: { include: { permission: true } } } },
-          },
-        },
-      },
-    });
-
-    if (!user || !(await verifySecret(dto.password, user.passwordHash))) {
+    // 1. Narrow SECURITY DEFINER routing lookup (returns ONLY tenantId, userId, tenantStatus)
+    const routed = await authResolveLoginTenant(this.prisma, email, dto.tenantSlug);
+    if (!routed) {
       this.rateLimiter.recordFailure({
         key: rateKey,
         maxFailures: 5,
@@ -269,10 +255,37 @@ export class AuthService {
       });
     }
 
-    if (user.tenant.status === "SUSPENDED" || user.tenant.status === "DEACTIVATED") {
+    if (routed.tenantStatus === "SUSPENDED" || routed.tenantStatus === "DEACTIVATED") {
       throw new ForbiddenException({
         code: "TENANT_SUSPENDED",
         message: "This restaurant account is currently suspended. Contact support.",
+      });
+    }
+
+    // 2. Verify password & load roles strictly inside PostgreSQL RLS tenant context
+    const user = await withTenantContext(this.prisma, routed.tenantId, (tx) =>
+      tx.user.findFirst({
+        where: { id: routed.userId, tenantId: routed.tenantId, isActive: true, deletedAt: null },
+        include: {
+          outletRoles: {
+            include: {
+              role: { include: { rolePermissions: { include: { permission: true } } } },
+            },
+          },
+        },
+      }),
+    );
+
+    if (!user || !(await verifySecret(dto.password, user.passwordHash))) {
+      this.rateLimiter.recordFailure({
+        key: rateKey,
+        maxFailures: 5,
+        windowMs: 5 * 60 * 1000,
+        lockoutMs: 10 * 60 * 1000,
+      });
+      throw new UnauthorizedException({
+        code: "INVALID_CREDENTIALS",
+        message: "Invalid email or password.",
       });
     }
 
@@ -311,8 +324,8 @@ export class AuthService {
   }
 
   /**
-   * Rotates a refresh token. If an already-revoked token is presented (replay / theft),
-   * immediately revokes the ENTIRE token family and rejects with 401 TOKEN_REUSE_DETECTED.
+   * Rotates a refresh token strictly inside RLS context.
+   * Replaying an already-revoked token revokes the entire token family immediately.
    */
   async refresh(rawRefreshToken: string, ipAddress?: string): Promise<AuthTokenBundle> {
     if (!rawRefreshToken) {
@@ -323,21 +336,34 @@ export class AuthService {
     }
 
     const tokenHash = sha256Hex(rawRefreshToken);
-    const existing = await this.prisma.refreshToken.findUnique({
-      where: { tokenHash },
-      include: {
-        user: {
-          include: {
-            tenant: true,
-            outletRoles: {
-              include: {
-                role: { include: { rolePermissions: { include: { permission: true } } } },
+
+    // 1. Narrow SECURITY DEFINER routing lookup (returns ONLY tenantId, tokenId)
+    const routed = await authResolveRefreshTokenTenant(this.prisma, tokenHash);
+    if (!routed) {
+      throw new UnauthorizedException({
+        code: "INVALID_REFRESH_TOKEN",
+        message: "Session expired or invalid.",
+      });
+    }
+
+    // 2. Read, verify reuse detection, and rotate strictly inside PostgreSQL RLS
+    const existing = await withTenantContext(this.prisma, routed.tenantId, (tx) =>
+      tx.refreshToken.findFirst({
+        where: { id: routed.tokenId, tenantId: routed.tenantId },
+        include: {
+          user: {
+            include: {
+              tenant: true,
+              outletRoles: {
+                include: {
+                  role: { include: { rolePermissions: { include: { permission: true } } } },
+                },
               },
             },
           },
         },
-      },
-    });
+      }),
+    );
 
     if (!existing) {
       throw new UnauthorizedException({
@@ -376,7 +402,12 @@ export class AuthService {
       });
     }
 
-    if (existing.expiresAt < new Date() || !existing.user.isActive) {
+    if (
+      existing.expiresAt < new Date() ||
+      !existing.user.isActive ||
+      existing.user.tenant.status === "SUSPENDED" ||
+      existing.user.tenant.status === "DEACTIVATED"
+    ) {
       throw new UnauthorizedException({
         code: "SESSION_EXPIRED",
         message: "Session expired. Please sign in again.",
@@ -409,46 +440,74 @@ export class AuthService {
     };
   }
 
-  async logout(rawRefreshToken: string | undefined, actor?: AuthenticatedTenantUser, ipAddress?: string): Promise<void> {
+  async logout(
+    rawRefreshToken: string | undefined,
+    actor?: AuthenticatedTenantUser,
+    ipAddress?: string,
+  ): Promise<void> {
     if (!rawRefreshToken) return;
     const tokenHash = sha256Hex(rawRefreshToken);
-    const existing = await this.prisma.refreshToken.findUnique({ where: { tokenHash } });
-    if (!existing) return;
+    const routed = await authResolveRefreshTokenTenant(this.prisma, tokenHash);
+    if (!routed) return;
 
-    await withTenantContext(this.prisma, existing.tenantId, async (tx) => {
+    let revokedUserId: string | null = null;
+    await withTenantContext(this.prisma, routed.tenantId, async (tx) => {
+      const existing = await tx.refreshToken.findFirst({
+        where: { id: routed.tokenId, tenantId: routed.tenantId },
+      });
+      if (!existing) return;
+      revokedUserId = existing.userId;
       await tx.refreshToken.updateMany({
         where: { familyId: existing.familyId, revokedAt: null },
         data: { revokedAt: new Date() },
       });
     });
 
-    await this.auditLog.record({
-      tenantId: existing.tenantId,
-      actorUserId: actor?.userId ?? existing.userId,
-      action: "AUTH_LOGOUT",
-      entityType: "user",
-      entityId: existing.userId,
-      ipAddress,
-    });
+    if (revokedUserId) {
+      await this.auditLog.record({
+        tenantId: routed.tenantId,
+        actorUserId: actor?.userId ?? revokedUserId,
+        action: "AUTH_LOGOUT",
+        entityType: "user",
+        entityId: revokedUserId,
+        ipAddress,
+      });
+    }
   }
 
   /**
    * Fast POS terminal staff switch via 4-6 digit PIN.
-   * Requires an already-authenticated session; never bypasses tenant or outlet RBAC.
-   * Issues a new access token bound strictly to the switched employee's identity and role.
+   * Requires an active authenticated session AND server-side outlet authorization
+   * so staff from Outlet A cannot probe PINs for Outlet B.
    */
   async pinSwitch(
     currentUser: AuthenticatedTenantUser,
     dto: PinSwitchDto,
     ipAddress?: string,
   ): Promise<{ accessToken: string; user: AuthenticatedTenantUser }> {
+    // CRITICAL SECURITY CHECK: caller must be authorized for the requested outlet
+    const hasOutletAccess =
+      currentUser.isAllOutlets ||
+      currentUser.allowedOutletIds.includes(dto.outletId);
+
+    if (!hasOutletAccess) {
+      await this.auditLog.record({
+        tenantId: currentUser.tenantId,
+        outletId: dto.outletId,
+        actorUserId: currentUser.userId,
+        action: "AUTH_PIN_SWITCH_OUTLET_DENIED",
+        entityType: "outlet",
+        entityId: dto.outletId,
+        ipAddress,
+      });
+      throw new ForbiddenException({
+        code: "OUTLET_ACCESS_DENIED",
+        message: "You are not authorized to switch staff on the requested outlet.",
+      });
+    }
+
     const rateKey = `pin-switch:${currentUser.tenantId}:${dto.outletId}`;
-    this.rateLimiter.checkLimit({
-      key: rateKey,
-      maxAttempts: 5,
-      windowMs: 5 * 60 * 1000,
-      lockoutMs: 5 * 60 * 1000,
-    });
+    this.rateLimiter.assertNotLocked(rateKey);
 
     const candidates = await withTenantContext(this.prisma, currentUser.tenantId, (tx) =>
       tx.user.findMany({

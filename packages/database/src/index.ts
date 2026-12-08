@@ -29,4 +29,62 @@ export async function withTenantContext<T>(
   });
 }
 
+/**
+ * Narrow RLS-safe auth lookup: returns ONLY boolean whether an active email exists.
+ */
+export async function authEmailExists(
+  prisma: PrismaClient,
+  email: string,
+): Promise<boolean> {
+  const rows = await prisma.$queryRaw<Array<{ exists: boolean }>>`
+    SELECT public.auth_email_exists(${email}) AS exists
+  `;
+  return Boolean(rows[0]?.exists);
+}
+
+/**
+ * Narrow RLS-safe login routing lookup: returns ONLY (tenantId, userId, tenantStatus).
+ * Never returns password_hash, pin_hash, phone, or other PII.
+ */
+export async function authResolveLoginTenant(
+  prisma: PrismaClient,
+  email: string,
+  tenantSlug?: string | null,
+): Promise<{ tenantId: string; userId: string; tenantStatus: string } | null> {
+  const rows = await prisma.$queryRaw<
+    Array<{ tenant_id: string; user_id: string; tenant_status: string }>
+  >`
+    SELECT tenant_id, user_id, tenant_status
+    FROM public.auth_resolve_login_tenant(${email}, ${tenantSlug ?? null})
+  `;
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    tenantId: row.tenant_id,
+    userId: row.user_id,
+    tenantStatus: row.tenant_status,
+  };
+}
+
+/**
+ * Narrow RLS-safe refresh/logout routing lookup: returns ONLY (tenantId, tokenId).
+ */
+export async function authResolveRefreshTokenTenant(
+  prisma: PrismaClient,
+  tokenHash: string,
+): Promise<{ tenantId: string; tokenId: string } | null> {
+  const rows = await prisma.$queryRaw<
+    Array<{ tenant_id: string; token_id: string }>
+  >`
+    SELECT tenant_id, token_id
+    FROM public.auth_resolve_refresh_token_tenant(${tokenHash})
+  `;
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    tenantId: row.tenant_id,
+    tokenId: row.token_id,
+  };
+}
+
 export { PrismaClient, Prisma };

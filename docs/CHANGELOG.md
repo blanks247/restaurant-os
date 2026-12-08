@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Fixed & Verified — Phase 4 Pre-Merge Security & Live PostgreSQL 16 Hardening
+- Added initial deterministic Prisma SQL migrations (`20261208000000_init_phase4_foundation` and `20261208000001_enable_rls_and_auth_lookups`) so `prisma migrate deploy` creates all tables, enables `FORCE ROW LEVEL SECURITY`, and installs narrow `SECURITY DEFINER` auth routing functions (`auth_email_exists`, `auth_resolve_login_tenant`, `auth_resolve_refresh_token_tenant`) with fixed `search_path = pg_catalog, public` and least-privilege `EXECUTE` grants (never exposing password hashes or PII).
+- Updated `AuthService` (`register`, `login`, `refresh`, `logout`) to route via narrow lookup functions and execute all password, role, and token operations strictly inside `withTenantContext()` under PostgreSQL RLS.
+- Fixed cross-outlet PIN probing in `AuthService.pinSwitch()` with server-side outlet authorization (`isAllOutlets || allowedOutletIds.includes(outletId)`) and negative/positive automated tests.
+- Fixed rate-limiter double-counting in `RateLimiterService` by separating `assertNotLocked()` from `recordFailure()` (each failed attempt counted exactly once).
+- Aligned CI non-superuser `restaurantos_app` password setup in `.github/workflows/ci.yml` and removed committed `*.tsbuildinfo` files from Git tracking.
+- **Live PostgreSQL 16.16 Verification Passed:** Verified fresh DB creation, `init-roles.sql`, `prisma migrate deploy`, `db:seed`, and 4/4 live RLS & auth integration tests as non-superuser `restaurantos_app` (`NOBYPASSRLS`).
+
 ### Added — Phase 4 Milestone 2 (Auth, CSRF, Rate Limiting, PIN Switch, Offline Outbox & Web/Admin Shells)
 - Implemented full Auth & Audit module in `@restaurant-os/api`: `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh` (with rotation & family-wide reuse detection), `POST /auth/logout`, `POST /auth/pin-switch` (authenticated, rate-limited, audit-logged, strict identity/role binding), and `PATCH /users/me/locale`.
 - Added `HttpOnly; SameSite=Strict` refresh cookies, Double-Submit Cookie `CsrfGuard`, `RateLimiterService` (sliding window + lockout), `StructuredLogger` (automatic PII/secret redaction), and `AuditLogService`.

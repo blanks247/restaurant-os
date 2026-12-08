@@ -53,12 +53,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Provision non-superuser DB role, run Prisma migrations & apply RLS
+      - name: Provision non-superuser DB role, run Prisma migrations & seed
         run: |
           psql "$DATABASE_ADMIN_URL" -f packages/database/sql/init-roles.sql
+          psql "$DATABASE_ADMIN_URL" -c "ALTER ROLE restaurantos_app WITH PASSWORD 'ci_app_password';"
           DATABASE_URL="$DATABASE_ADMIN_URL" npm --workspace=@restaurant-os/database run generate
           DATABASE_URL="$DATABASE_ADMIN_URL" npx --workspace=@restaurant-os/database prisma migrate deploy
-          psql "$DATABASE_ADMIN_URL" -f packages/database/sql/rls.sql
+          DATABASE_URL="$DATABASE_ADMIN_URL" npm --workspace=@restaurant-os/database run seed
 
       - name: Typecheck
         run: npm run typecheck
