@@ -19,7 +19,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U restaurantos_admin -d restaurantos_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -35,8 +35,15 @@ jobs:
 
     env:
       NODE_ENV: test
+      # Prisma-compatible URLs (include ?schema=public)
       DATABASE_ADMIN_URL: postgresql://restaurantos_admin:ci_test_password@localhost:5432/restaurantos_test?schema=public
       DATABASE_URL: postgresql://restaurantos_app:ci_app_password@localhost:5432/restaurantos_test?schema=public
+      # psql/libpq-compatible connection settings (no Prisma-specific query params)
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: restaurantos_admin
+      PGPASSWORD: ci_test_password
+      PGDATABASE: restaurantos_test
       REDIS_URL: redis://localhost:6379
       JWT_ACCESS_SECRET: ci-test-access-secret-do-not-use-in-production-64-chars-minimum-123456
       JWT_REFRESH_SECRET: ci-test-refresh-secret-do-not-use-in-production-64-chars-minimum-654321
@@ -53,18 +60,29 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Provision non-superuser DB role, run Prisma migrations & seed
+      - name: Provision non-superuser DB role, generate Prisma client & apply migrations/RLS
+        env:
+          CI_APP_ROLE_PASSWORD: ci_app_password
         run: |
-          psql "$DATABASE_ADMIN_URL" -f packages/database/sql/init-roles.sql
-          psql "$DATABASE_ADMIN_URL" -c "ALTER ROLE restaurantos_app WITH PASSWORD 'ci_app_password';"
+          psql -v ON_ERROR_STOP=1 -f packages/database/sql/init-roles.sql
+          psql -v ON_ERROR_STOP=1 -v app_pw="$CI_APP_ROLE_PASSWORD" <<'SQL'
+          SELECT format('ALTER ROLE restaurantos_app WITH PASSWORD %L', :'app_pw') \gexec
+          SQL
+          # Verify non-superuser & NOBYPASSRLS enforcement
+          psql -v ON_ERROR_STOP=1 -tAc "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'restaurantos_app';" | grep -qx "f|f"
           DATABASE_URL="$DATABASE_ADMIN_URL" npm --workspace=@restaurant-os/database run generate
-          DATABASE_URL="$DATABASE_ADMIN_URL" npx --workspace=@restaurant-os/database prisma migrate deploy
-          DATABASE_URL="$DATABASE_ADMIN_URL" npm --workspace=@restaurant-os/database run seed
+          DATABASE_URL="$DATABASE_ADMIN_URL" npm --workspace=@restaurant-os/database run migrate:deploy
+
+      - name: Build all workspaces
+        run: npm run build
+
+      - name: Seed database (plans, permissions, 7 system roles)
+        run: DATABASE_URL="$DATABASE_ADMIN_URL" npm --workspace=@restaurant-os/database run seed
 
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Run Unit, RBAC & i18n Tests
+      - name: Run Unit, RBAC, Offline & i18n Tests
         run: npm run test
 
       - name: Run Live PostgreSQL Tenant Isolation (RLS) Tests
