@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Added — Phase 5 Milestone 5.1 (Schema, FORCE RLS, Onboarding, Menu, Tables, Stations & Staff)
+- Added 20 tenant-scoped Phase 5 tables to `schema.prisma` and deterministic SQL migration `20261208100000_phase5_core_operations` with composite `(tenant_id, id)` foreign keys, concurrency-safe `outlet_invoice_sequences`, `PaymentVerificationStatus`, and `is_demo` separation flags.
+- Added `20261208100001_phase5_rls_policies` enabling `FORCE ROW LEVEL SECURITY` on all 20 new tables plus `prevent_financial_hard_delete()` PostgreSQL trigger blocking hard deletion of non-demo `orders`/`bills`.
+- Implemented NestJS `OnboardingModule` (status, step save/resume, localized `EN`/`HI`/`TE` sample import, and guarded demo-data reset requiring `DELETE_DEMO_DATA` confirmation and refusing if real transactions exist), `OperationsModule` (outlets, tables, kitchen stations, staff with `scrypt`-hashed PINs), and `MenuModule` (tax groups, localized categories/products, 86'd availability toggle, and `ETag`-cached `/api/v1/pos/catalog-snapshot`).
+- Expanded `@restaurant-os/i18n` (`en-IN`, `hi-IN`, `te-IN`) with 100% key parity and built responsive Next.js screens (`/onboarding`, `/menu`, `/tables`, `/staff`) inside a shared multilingual `AppShell`.
+- Verified with 29/29 unit tests and 9/9 live PostgreSQL 16 RLS/composite-FK/immutability integration tests.
+
 ### Fixed & Verified — Phase 4 Pre-Merge Security & Live PostgreSQL 16 Hardening
 - Added initial deterministic Prisma SQL migrations (`20261208000000_init_phase4_foundation` and `20261208000001_enable_rls_and_auth_lookups`) so `prisma migrate deploy` creates all tables, enables `FORCE ROW LEVEL SECURITY`, and installs narrow `SECURITY DEFINER` auth routing functions (`auth_email_exists`, `auth_resolve_login_tenant`, `auth_resolve_refresh_token_tenant`) with fixed `search_path = pg_catalog, public` and least-privilege `EXECUTE` grants (never exposing password hashes or PII).
 - Updated `AuthService` (`register`, `login`, `refresh`, `logout`) to route via narrow lookup functions and execute all password, role, and token operations strictly inside `withTenantContext()` under PostgreSQL RLS.

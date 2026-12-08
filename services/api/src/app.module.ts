@@ -3,6 +3,12 @@ import { PrismaClient } from "@restaurant-os/database";
 import { AuthController } from "./auth/auth.controller";
 import { AuthService } from "./auth/auth.service";
 import { HealthController } from "./health.controller";
+import { MenuController } from "./menu/menu.controller";
+import { MenuService } from "./menu/menu.service";
+import { OnboardingController } from "./onboarding/onboarding.controller";
+import { OnboardingService } from "./onboarding/onboarding.service";
+import { OperationsController } from "./operations/operations.controller";
+import { OperationsService } from "./operations/operations.service";
 import { AuditLogService } from "./security/audit-log.service";
 import { CsrfGuard } from "./security/csrf.guard";
 import { RateLimiterService } from "./security/rate-limiter.service";
@@ -10,7 +16,13 @@ import { StructuredLogger } from "./security/structured-logger.service";
 import { PermissionsGuard, TenantAuthGuard } from "./security/tenant-auth.guard";
 
 @Module({
-  controllers: [HealthController, AuthController],
+  controllers: [
+    HealthController,
+    AuthController,
+    OnboardingController,
+    OperationsController,
+    MenuController,
+  ],
   providers: [
     {
       provide: PrismaClient,
@@ -23,6 +35,9 @@ import { PermissionsGuard, TenantAuthGuard } from "./security/tenant-auth.guard"
     TenantAuthGuard,
     PermissionsGuard,
     AuthService,
+    OnboardingService,
+    OperationsService,
+    MenuService,
   ],
 })
 export class AppModule {}

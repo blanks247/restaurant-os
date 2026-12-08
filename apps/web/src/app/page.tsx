@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { DexieOutboxAdapter, OfflineOutboxManager } from "@restaurant-os/offline";
 import { LanguageSwitcher, useLocale } from "@/components/locale-provider";
+import { setSessionToken } from "@/lib/api";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 
@@ -16,6 +18,7 @@ function readCookie(name: string): string | undefined {
 
 export default function HomePage() {
   const { t, locale } = useLocale();
+  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [isOnline, setIsOnline] = useState(true);
@@ -62,7 +65,11 @@ export default function HomePage() {
       if (!res.ok) {
         setStatusMessage(json?.error?.message ?? t("auth.invalidCredentials"));
       } else {
-        setStatusMessage(`Signed in as ${json.data.user.fullName} (${json.data.user.roleCode})`);
+        setSessionToken(
+          json.data.accessToken,
+          json.data.user.allowedOutletIds?.[0],
+        );
+        router.push("/onboarding");
       }
     } catch {
       setStatusMessage("Unable to reach API server. Check connection or local API.");
