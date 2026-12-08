@@ -60,7 +60,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Provision non-superuser DB role, run Prisma migrations, RLS & seed
+      - name: Provision non-superuser DB role, generate Prisma client & apply migrations/RLS
         env:
           CI_APP_ROLE_PASSWORD: ci_app_password
         run: |
@@ -71,11 +71,13 @@ jobs:
           # Verify non-superuser & NOBYPASSRLS enforcement
           psql -v ON_ERROR_STOP=1 -tAc "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'restaurantos_app';" | grep -qx "f|f"
           DATABASE_URL="$DATABASE_ADMIN_URL" npm --workspace=@restaurant-os/database run generate
-          DATABASE_URL="$DATABASE_ADMIN_URL" npx --workspace=@restaurant-os/database prisma migrate deploy
-          DATABASE_URL="$DATABASE_ADMIN_URL" npm --workspace=@restaurant-os/database run seed
+          DATABASE_URL="$DATABASE_ADMIN_URL" npm --workspace=@restaurant-os/database run migrate:deploy
 
       - name: Build all workspaces
         run: npm run build
+
+      - name: Seed database (plans, permissions, 7 system roles)
+        run: DATABASE_URL="$DATABASE_ADMIN_URL" npm --workspace=@restaurant-os/database run seed
 
       - name: Typecheck
         run: npm run typecheck
