@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Added — Phase 4 Milestone 2 (Auth, CSRF, Rate Limiting, PIN Switch, Offline Outbox & Web/Admin Shells)
+- Implemented full Auth & Audit module in `@restaurant-os/api`: `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh` (with rotation & family-wide reuse detection), `POST /auth/logout`, `POST /auth/pin-switch` (authenticated, rate-limited, audit-logged, strict identity/role binding), and `PATCH /users/me/locale`.
+- Added `HttpOnly; SameSite=Strict` refresh cookies, Double-Submit Cookie `CsrfGuard`, `RateLimiterService` (sliding window + lockout), `StructuredLogger` (automatic PII/secret redaction), and `AuditLogService`.
+- Built `@restaurant-os/offline` (Dexie.js IndexedDB outbox) with forbidden-field payload guard, UUIDv7 idempotency deduplication, exponential backoff retry preserving failed transactions, and safe logout/retention cleanup.
+- Scaffolded Next.js App Router + Tailwind CSS shells for `apps/web` (with bundled `Inter`, `Noto Sans Devanagari`, `Noto Sans Telugu`, live `EN`/`हिं`/`తె` switcher preserving form state, and Offline Status Pill) and isolated `apps/admin`.
+- Documented browser offline storage security policy & limitations in `docs/SECURITY.md`.
+
 ### Added — Phase 4 Milestone 1 (Monorepo, Database RLS, Security Guards & Shared Packages)
 - Configured npm workspaces + Turborepo (`package.json`, `turbo.json`, `tsconfig.base.json`), `docker-compose.yml` (PostgreSQL 16, Redis 7, MinIO), and GitHub Actions CI (`.github/workflows/ci.yml`) with live PostgreSQL RLS verification.
 - Implemented `@restaurant-os/types` (roles, permissions, server-derived `AuthenticatedTenantUser`, offline sync event contracts).

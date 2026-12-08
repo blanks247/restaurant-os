@@ -49,3 +49,24 @@ Permissions are granular and configurable per tenant. Below are the 7 system-see
 | **Audit Logs** | ✅ | 👁️ *(Outlet)* | ❌ | ❌ | ❌ | ❌ | 👁️ |
 
 > **Note:** Kitchen staff viewing Recipes see **preparation instructions and portion quantities only** — ingredient unit costs and profit margins are stripped at the API DTO layer so sensitive financial data is never exposed to unauthorized roles.
+
+---
+
+## 3. Browser Offline Storage Security Policy & Limitations
+
+### What May Be Stored in IndexedDB (`@restaurant-os/offline`)
+- Outlet menu catalog snapshot (categories, products, prices, GST tax rates, table numbers).
+- Append-only offline POS outbox events (`ORDER_CREATED`, `BILL_FINALIZED`, `PAYMENT_CAPTURED` with payment method label + amount + non-sensitive reference ID) keyed by UUIDv7 `idempotencyKey`.
+
+### Strictly Forbidden in IndexedDB (Enforced in Code)
+- `assertNoSensitiveOfflinePayload()` recursively rejects any payload containing `cardNumber`, `cvv`, `cvc`, `cardExpiry`, `pan`, `password`, `passwordHash`, `pin`, `pinHash`, `accessToken`, `refreshToken`, `authorization`, or `secret`.
+- Refresh tokens are stored exclusively in `HttpOnly; SameSite=Strict` cookies (never accessible to browser JS or IndexedDB).
+
+### Retention & Logout Cleanup Policy
+- **Synced Records:** Automatically pruned after **7 days** (`pruneSyncedRecords(7)`).
+- **Logout Cleanup (`cleanupOnLogout()`):** Immediately clears cached menu catalogs and all `SYNCED` outbox records, while **preserving `PENDING`/`FAILED` unsynced financial bills** so an accidental logout during an internet outage never destroys revenue records (UI warns the cashier before sign-out if unsynced bills exist).
+
+### Inherent Limitations of Browser-Based Offline Storage
+- IndexedDB is origin-scoped but **unencrypted at the browser profile level** if an attacker gains physical OS-level access to an unlocked POS terminal.
+- Mitigation for pilot & production terminals: use dedicated OS user accounts with screen lock, full-disk encryption (BitLocker / FileVault / Android FBE), and strict HTTPS + CSP headers to prevent XSS.
+
