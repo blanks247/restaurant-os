@@ -1,0 +1,63 @@
+{
+  "app": {
+    "name": "RestaurantOS",
+    "tagline": "Complete Restaurant Operating System",
+    "online": "Online",
+    "offline": "Offline Mode",
+    "syncing": "Syncing {{count}} bills...",
+    "queuedBills": "{{count}} bills queued offline",
+    "comingSoon": "Coming Soon",
+    "demoBadge": "DEMO DATA"
+  },
+  "auth": {
+    "signIn": "Sign In",
+    "signOut": "Sign Out",
+    "emailOrPhone": "Email or Phone Number",
+    "password": "Password",
+    "staffPin": "Staff PIN",
+    "switchStaff": "Switch Staff",
+    "invalidCredentials": "Invalid credentials. Please try again."
+  },
+  "nav": {
+    "dashboard": "Dashboard",
+    "pos": "POS Billing",
+    "tables": "Tables",
+    "kds": "Kitchen (KDS)",
+    "orders": "Orders & Bills",
+    "shifts": "Cash Shifts",
+    "menu": "Menu",
+    "inventory": "Inventory",
+    "recipes": "Recipes & Cost",
+    "purchases": "Purchases",
+    "finance": "Finance & Expenses",
+    "reports": "Reports",
+    "staff": "Staff & Roles",
+    "settings": "Settings"
+  },
+  "pos": {
+    "dineIn": "Dine-In",
+    "takeaway": "Takeaway",
+    "delivery": "Delivery",
+    "pickup": "Pickup",
+    "searchPlaceholder": "Search item, short code, or scan barcode...",
+    "currentOrder": "Current Order",
+    "subtotal": "Subtotal",
+    "discount": "Discount",
+    "tax": "GST",
+    "grandTotal": "Grand Total",
+    "holdBill": "Hold Bill",
+    "splitBill": "Split Bill",
+    "fireKot": "Fire KOT",
+    "collectPayment": "Collect Payment",
+    "outOfStock": "Out of Stock"
+  },
+  "kds": {
+    "queued": "Queued",
+    "preparing": "Preparing",
+    "ready": "Ready",
+    "served": "Served",
+    "startPreparing": "Start Preparing",
+    "markReady": "Mark Ready",
+    "cancelled": "Cancelled"
+  }
+}
