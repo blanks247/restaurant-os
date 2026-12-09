@@ -148,6 +148,28 @@ describe("Live PostgreSQL 16: Milestone 6.1 Inventory, WAC, FEFO, Transfers, Tri
     expect(conv.unitName).toBe("CARTON");
     expect(conv.toBaseFactor).toBe("500");
 
+    // Regression: newly created zero-movement items with minStockMicro > 0 MUST be counted
+    // consistently in both the Low-Stock KPI and the inventory table (and isolated per tenant/outlet)
+    const zeroMoveList = (await inventoryService.listItemsWithBalances(
+      ownerA,
+      outletA1Id,
+    )) as { items: Array<{ id: string; isLowStock: boolean }> };
+    const zeroMoveValuation = (await inventoryService.getValuationSummary(
+      ownerA,
+      outletA1Id,
+    )) as { lowStockCount: number; totalItemsTracked: number };
+    const tableLowCount = zeroMoveList.items.filter((i) => i.isLowStock).length;
+    expect(tableLowCount).toBe(2); // Both RAW-CHICKEN (min 2kg) and PKG-BURGER-BOX (min 100pcs) are at 0
+    expect(zeroMoveValuation.lowStockCount).toBe(tableLowCount);
+    expect(zeroMoveValuation.totalItemsTracked).toBe(2);
+
+    // Tenant B must see 0 low-stock alerts (strict tenant isolation)
+    const tenantBVal = (await inventoryService.getValuationSummary(
+      ownerB,
+      outletB1Id,
+    )) as { lowStockCount: number };
+    expect(tenantBVal.lowStockCount).toBe(0);
+
     // Batch 1 (expires earlier: +2 days): 10 kg (10,000,000 micro-g) @ 20 paise/g (₹200/kg)
     const expSoon = new Date(Date.now() + 2 * 86400_000).toISOString();
     const expLater = new Date(Date.now() + 14 * 86400_000).toISOString();

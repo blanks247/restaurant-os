@@ -1588,9 +1588,13 @@ export class InventoryService {
       this.prisma,
       user.tenantId,
       async (tx) => {
-        const balances = await tx.outletStockBalance.findMany({
-          where: { tenantId: user.tenantId, outletId },
-          include: { item: true },
+        const items = await tx.inventoryItem.findMany({
+          where: { tenantId: user.tenantId, isActive: true },
+          include: {
+            balances: {
+              where: { tenantId: user.tenantId, outletId },
+            },
+          },
         });
 
         let totalValuePaise = 0n;
@@ -1599,20 +1603,24 @@ export class InventoryService {
         let inTransitValuePaise = 0n;
         let lowStockCount = 0;
 
-        for (const b of balances) {
-          totalValuePaise += b.totalValuePaise;
-          if (b.item.itemType === "PACKAGING") {
-            packagingValuePaise += b.totalValuePaise;
+        for (const item of items) {
+          const b = item.balances[0];
+          const onHandMicro = b?.onHandMicro ?? 0n;
+          const totalVal = b?.totalValuePaise ?? 0n;
+
+          totalValuePaise += totalVal;
+          if (item.itemType === "PACKAGING") {
+            packagingValuePaise += totalVal;
           } else {
-            rawMaterialValuePaise += b.totalValuePaise;
+            rawMaterialValuePaise += totalVal;
           }
-          if (b.inTransitOutMicro > 0n) {
+          if (b && b.inTransitOutMicro > 0n) {
             inTransitValuePaise += computeStockLineValuePaise(
               b.inTransitOutMicro,
               b.weightedAvgCostPaise,
             );
           }
-          if (b.item.minStockMicro > 0n && b.onHandMicro <= b.item.minStockMicro) {
+          if (item.minStockMicro > 0n && onHandMicro <= item.minStockMicro) {
             lowStockCount += 1;
           }
         }
@@ -1629,7 +1637,7 @@ export class InventoryService {
         });
 
         return {
-          totalItemsTracked: balances.length,
+          totalItemsTracked: items.length,
           totalValuePaise,
           rawMaterialValuePaise,
           packagingValuePaise,
