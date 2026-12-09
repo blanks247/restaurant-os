@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Added — Phase 6 Milestone 6.1 (Inventory, Packaging, Units, Batches/FEFO, Wastage, Counts, Transfers & Immutable Ledger)
+- Added 10 tenant-scoped Phase 6.1 inventory tables (`20261209100000_phase6_1_inventory_core`) with composite `(tenant_id, id)` foreign keys, `BigInt` micro-base unit quantities (`1 base unit = 1000 micro-units`), Moving Weighted Average Cost (WAC) valuation, in-transit transfer accounting, and `restaurants.allow_negative_stock` (default `false`).
+- Added `20261209100001_phase6_1_inventory_rls_and_immutability` applying `ENABLE` + `FORCE ROW LEVEL SECURITY` to all 10 tables and installing `trg_prevent_stock_movements_mutation` blocking both `UPDATE` and `DELETE` on `stock_movements` at the PostgreSQL trigger level.
+- Added pure BigInt inventory math (`quantityToMicroUnits`, `microUnitsToDisplay`, `computeStockLineValuePaise`, `computeWeightedAverageCost`, `parseBigIntStrict`, `serializeBigInts`) in `@restaurant-os/utils` with unit tests, documented exact decimal-string BigInt API representation in `docs/API.md`, and added `INVENTORY_APPROVE` RBAC permission.
+- Implemented `InventoryService` & `InventoryController` (`/api/v1/inventory/*`) with `SELECT ... FOR UPDATE` row locking, negative-stock prevention, FEFO batch consumption & expiry flagging, wastage logging, physical stock count approvals, idempotent inter-outlet transfer dispatch/receive/cancel-reversal accounting, and `GET /api/v1/inventory/reconcile` balance-vs-ledger verification.
+- Added full `en-IN`, `hi-IN`, and `te-IN` localization parity and responsive `/inventory` UI (6 tabs: Stock & Alerts, Batches & Expiry, Wastage, Stock Counts, Transfers, Stock Ledger).
+
 ### Added — Phase 5 Milestone 5.4 (Real-Time Kitchen Order Management — KOT & KDS)
 - Added additive Prisma migration `20261209000000_phase5_4_kds_enhancements` extending `KotStatus` with `NEW` and `ACCEPTED`, adding `idempotency_key`, `accepted_at`, and `updated_at` on `kots`, and enforcing unique `(tenant_id, idempotency_key)` deduplication.
 - Implemented `KitchenGateway` (`/ws/kds` Socket.IO namespace) with strict server-side JWT verification, client `tenantId` override rejection, PostgreSQL RLS outlet ownership verification (even for `isAllOutlets` users), `KDS_VIEW`/`POS_ORDER_CREATE` permission enforcement, tenant/outlet/station room scoping (`tenant:{t}:outlet:{o}` & `...:station:{s}`), and UUIDv7 `eventId` envelopes for `kot.created`, `kot.updated`, and `menu.availability_changed`.

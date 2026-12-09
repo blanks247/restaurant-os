@@ -37,6 +37,7 @@ export const PERMISSIONS = {
   KDS_UPDATE: "kds.update",
   INVENTORY_READ: "inventory.read",
   INVENTORY_WRITE: "inventory.write",
+  INVENTORY_APPROVE: "inventory.approve",
   RECIPE_STEPS_READ: "recipe.steps.read",
   RECIPE_COST_READ: "recipe.cost.read",
   RECIPE_WRITE: "recipe.write",

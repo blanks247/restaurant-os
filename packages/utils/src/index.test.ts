@@ -3,8 +3,14 @@ import {
   calculateGst,
   calculateRoundOffPaise,
   calculateShiftExpectedCashPaise,
+  computeStockLineValuePaise,
+  computeWeightedAverageCost,
   formatCurrency,
+  microUnitsToDisplay,
+  parseBigIntStrict,
+  quantityToMicroUnits,
   rupeesToPaise,
+  serializeBigInts,
 } from "./index";
 
 describe("Financial & GST Calculation Engine", () => {
@@ -110,5 +116,47 @@ describe("Financial & GST Calculation Engine", () => {
 
   it("formats Indian currency with lakh grouping", () => {
     expect(formatCurrency(125000, "en-IN")).toContain("1,25,000.00");
+  });
+
+  it("converts inventory quantities to exact micro-base units and formats display strings", () => {
+    // 2.5 kg -> 2,500 g -> 2,500,000 micro-grams
+    expect(quantityToMicroUnits(2.5, 1000)).toBe(2_500_000n);
+    expect(microUnitsToDisplay(2_500_000n)).toBe("2500");
+    expect(microUnitsToDisplay(1500n)).toBe("1.5");
+    expect(microUnitsToDisplay(-250n)).toBe("-0.25");
+    expect(parseBigIntStrict("90071992547409931234")).toBe(90071992547409931234n);
+    expect(() => parseBigIntStrict("12.5")).toThrow();
+  });
+
+  it("computes Moving Weighted Average Cost (WAC) with zero floating-point drift", () => {
+    // Start with 10 kg (10,000 g) chicken @ ₹200/kg (= 20 paise/g)
+    // Receive 5 kg (5,000 g) chicken @ ₹260/kg (= 26 paise/g)
+    // Expected WAC: (10000*20 + 5000*26) / 15000 = 330000 / 15000 = 22 paise/g (₹220/kg)
+    const wac = computeWeightedAverageCost({
+      currentQtyMicro: quantityToMicroUnits(10, 1000),
+      currentWacPaisePerBase: 20n,
+      incomingQtyMicro: quantityToMicroUnits(5, 1000),
+      incomingUnitCostPaisePerBase: 26n,
+    });
+    expect(wac.newQtyMicro).toBe(15_000_000n);
+    expect(wac.newWacPaisePerBase).toBe(22n);
+    expect(wac.incomingTotalCostPaise).toBe(130_000n); // ₹1,300.00
+    expect(wac.newTotalValuePaise).toBe(330_000n); // ₹3,300.00
+    expect(computeStockLineValuePaise(1_500_000n, 22n)).toBe(33_000n);
+  });
+
+  it("serializes nested BigInts into exact decimal strings without precision loss", () => {
+    const huge = 9007199254740995123n;
+    const serialized = serializeBigInts({
+      qtyMicro: huge,
+      nested: [{ costPaise: 45000n }],
+      when: new Date("2026-12-09T00:00:00.000Z"),
+    });
+    expect(JSON.stringify(serialized)).toContain("9007199254740995123");
+    expect(serialized).toEqual({
+      qtyMicro: "9007199254740995123",
+      nested: [{ costPaise: "45000" }],
+      when: "2026-12-09T00:00:00.000Z",
+    });
   });
 });

@@ -3,6 +3,8 @@ import { PrismaClient } from "@restaurant-os/database";
 import { AuthController } from "./auth/auth.controller";
 import { AuthService } from "./auth/auth.service";
 import { HealthController } from "./health.controller";
+import { InventoryController } from "./inventory/inventory.controller";
+import { InventoryService } from "./inventory/inventory.service";
 import { KitchenController } from "./kitchen/kitchen.controller";
 import { KitchenGateway } from "./kitchen/kitchen.gateway";
 import { KitchenService } from "./kitchen/kitchen.service";
@@ -33,6 +35,7 @@ import { PermissionsGuard, TenantAuthGuard } from "./security/tenant-auth.guard"
     PosController,
     SyncController,
     KitchenController,
+    InventoryController,
   ],
   providers: [
     {
@@ -54,6 +57,7 @@ import { PermissionsGuard, TenantAuthGuard } from "./security/tenant-auth.guard"
     PosBillingService,
     SyncService,
     KitchenService,
+    InventoryService,
   ],
 })
 export class AppModule {}

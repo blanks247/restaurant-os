@@ -88,10 +88,11 @@ model Tenant {
   users         User[]
   roles         Role[]
   auditLogs     AuditLog[]
-  taxGroups     TaxGroup[]
-  categories    Category[]
-  products      Product[]
-  addonGroups   AddonGroup[]
+  taxGroups      TaxGroup[]
+  categories     Category[]
+  products       Product[]
+  addonGroups    AddonGroup[]
+  inventoryItems InventoryItem[]
 
   @@map("tenants")
 }
@@ -141,10 +142,11 @@ model Restaurant {
   legalName    String       @map("legal_name")
   brandName    String       @map("brand_name")
   businessType BusinessType @default(CAFE) @map("business_type")
-  gstin        String?
-  fssaiNumber  String?      @map("fssai_number")
-  logoUrl      String?      @map("logo_url")
-  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  gstin              String?
+  fssaiNumber        String?      @map("fssai_number")
+  logoUrl            String?      @map("logo_url")
+  allowNegativeStock Boolean      @default(false) @map("allow_negative_stock")
+  createdAt          DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt    DateTime?    @map("deleted_at") @db.Timestamptz(6)
 
@@ -180,9 +182,16 @@ model Outlet {
   terminals       Terminal[]
   invoiceSeqs     OutletInvoiceSequence[]
   productOverrides OutletProductOverride[]
-  registerShifts  RegisterShift[]
-  orders          Order[]
-  bills           Bill[]
+  registerShifts   RegisterShift[]
+  orders           Order[]
+  bills            Bill[]
+  stockBalances    OutletStockBalance[]
+  inventoryBatches InventoryBatch[]
+  stockMovements   StockMovement[]
+  wastageLogs      WastageLog[]
+  stockCounts      StockCount[]
+  transfersOut     StockTransfer[]         @relation("TransferFromOutlet")
+  transfersIn      StockTransfer[]         @relation("TransferToOutlet")
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -858,4 +867,303 @@ model Refund {
 
   @@index([tenantId, outletId, createdAt(sort: Desc)])
   @@map("refunds")
+}
+
+// ============================================================================
+// 5. PHASE 6.1: INVENTORY, PACKAGING, UNITS, BATCHES, WASTAGE, COUNTS & TRANSFERS
+// ============================================================================
+
+enum InventoryItemType {
+  RAW_MATERIAL
+  PACKAGING
+  SEMI_FINISHED
+}
+
+enum BaseUnit {
+  GRAM
+  MILLILITER
+  PIECE
+}
+
+enum InventoryBatchStatus {
+  ACTIVE
+  EXPIRED
+  DEPLETED
+}
+
+enum StockMovementType {
+  OPENING
+  PURCHASE_GRN
+  PURCHASE_RETURN
+  RECIPE_SALE_DEDUCTION
+  RECIPE_VOID_REVERSAL
+  WASTAGE
+  MANUAL_ADJUSTMENT
+  PHYSICAL_COUNT_ADJ
+  TRANSFER_OUT
+  TRANSFER_IN
+  TRANSFER_CANCEL_REVERSAL
+}
+
+enum WastageReason {
+  EXPIRED
+  SPOILED
+  BURNT
+  DROPPED
+  PREP_LOSS
+  OTHER
+}
+
+enum StockCountStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  CANCELLED
+}
+
+enum StockTransferStatus {
+  DRAFT
+  DISPATCHED
+  RECEIVED
+  CANCELLED
+}
+
+model InventoryItem {
+  id                   String            @id @default(uuid()) @db.Uuid
+  tenantId             String            @map("tenant_id") @db.Uuid
+  sku                  String
+  nameI18n             Json              @map("name_i18n")
+  categoryName         String            @default("General") @map("category_name")
+  itemType             InventoryItemType @default(RAW_MATERIAL) @map("item_type")
+  baseUnit             BaseUnit          @default(GRAM) @map("base_unit")
+  purchaseUnit         String            @default("KG") @map("purchase_unit")
+  purchaseToBaseFactor BigInt            @default(1000) @map("purchase_to_base_factor")
+  minStockMicro        BigInt            @default(0) @map("min_stock_micro")
+  maxStockMicro        BigInt            @default(0) @map("max_stock_micro")
+  trackBatches         Boolean           @default(false) @map("track_batches")
+  isActive             Boolean           @default(true) @map("is_active")
+  createdAt            DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant          Tenant                    @relation(fields: [tenantId], references: [id])
+  unitConversions InventoryUnitConversion[]
+  balances        OutletStockBalance[]
+  batches         InventoryBatch[]
+  movements       StockMovement[]
+  wastageLogs     WastageLog[]
+  countItems      StockCountItem[]
+  transferItems   StockTransferItem[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, sku])
+  @@index([tenantId, itemType, isActive])
+  @@map("inventory_items")
+}
+
+model InventoryUnitConversion {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  itemId       String   @map("item_id") @db.Uuid
+  unitName     String   @map("unit_name")
+  toBaseFactor BigInt   @map("to_base_factor")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  item InventoryItem @relation(fields: [tenantId, itemId], references: [tenantId, id])
+
+  @@unique([tenantId, itemId, unitName])
+  @@index([tenantId, itemId])
+  @@map("inventory_unit_conversions")
+}
+
+model OutletStockBalance {
+  id                   String    @id @default(uuid()) @db.Uuid
+  tenantId             String    @map("tenant_id") @db.Uuid
+  outletId             String    @map("outlet_id") @db.Uuid
+  itemId               String    @map("item_id") @db.Uuid
+  onHandMicro          BigInt    @default(0) @map("on_hand_micro")
+  inTransitOutMicro    BigInt    @default(0) @map("in_transit_out_micro")
+  openingStockMicro    BigInt    @default(0) @map("opening_stock_micro")
+  weightedAvgCostPaise BigInt    @default(0) @map("weighted_avg_cost_paise")
+  totalValuePaise      BigInt    @default(0) @map("total_value_paise")
+  lastCountedAt        DateTime? @map("last_counted_at") @db.Timestamptz(6)
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  outlet Outlet        @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  item   InventoryItem @relation(fields: [tenantId, itemId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, outletId, itemId])
+  @@index([tenantId, outletId])
+  @@map("outlet_stock_balances")
+}
+
+model InventoryBatch {
+  id             String               @id @default(uuid()) @db.Uuid
+  tenantId       String               @map("tenant_id") @db.Uuid
+  outletId       String               @map("outlet_id") @db.Uuid
+  itemId         String               @map("item_id") @db.Uuid
+  batchNumber    String               @map("batch_number")
+  manufacturedAt DateTime?            @map("manufactured_at") @db.Timestamptz(6)
+  expiresAt      DateTime?            @map("expires_at") @db.Timestamptz(6)
+  initialMicro   BigInt               @map("initial_micro")
+  remainingMicro BigInt               @map("remaining_micro")
+  unitCostPaise  BigInt               @map("unit_cost_paise")
+  status         InventoryBatchStatus @default(ACTIVE)
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  outlet      Outlet          @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  item        InventoryItem   @relation(fields: [tenantId, itemId], references: [tenantId, id])
+  movements   StockMovement[]
+  wastageLogs WastageLog[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, outletId, itemId, batchNumber])
+  @@index([tenantId, outletId, itemId, status, expiresAt])
+  @@map("inventory_batches")
+}
+
+model StockMovement {
+  id                String            @id @default(uuid()) @db.Uuid
+  tenantId          String            @map("tenant_id") @db.Uuid
+  outletId          String            @map("outlet_id") @db.Uuid
+  itemId            String            @map("item_id") @db.Uuid
+  batchId           String?           @map("batch_id") @db.Uuid
+  movementType      StockMovementType @map("movement_type")
+  deltaMicro        BigInt            @map("delta_micro")
+  balanceAfterMicro BigInt            @map("balance_after_micro")
+  unitCostPaise     BigInt            @map("unit_cost_paise")
+  totalCostPaise    BigInt            @map("total_cost_paise")
+  referenceType     String?           @map("reference_type")
+  referenceId       String?           @map("reference_id")
+  reasonCode        String?           @map("reason_code")
+  notes             String?
+  idempotencyKey    String?           @map("idempotency_key")
+  actorUserId       String            @map("actor_user_id") @db.Uuid
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  outlet Outlet          @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  item   InventoryItem   @relation(fields: [tenantId, itemId], references: [tenantId, id])
+  batch  InventoryBatch? @relation(fields: [tenantId, batchId], references: [tenantId, id])
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, outletId, itemId, createdAt(sort: Desc)])
+  @@index([tenantId, outletId, createdAt(sort: Desc)])
+  @@map("stock_movements")
+}
+
+model WastageLog {
+  id            String        @id @default(uuid()) @db.Uuid
+  tenantId      String        @map("tenant_id") @db.Uuid
+  outletId      String        @map("outlet_id") @db.Uuid
+  itemId        String        @map("item_id") @db.Uuid
+  batchId       String?       @map("batch_id") @db.Uuid
+  quantityMicro BigInt        @map("quantity_micro")
+  costPaise     BigInt        @map("cost_paise")
+  reason        WastageReason
+  notes         String?
+  loggedBy      String        @map("logged_by") @db.Uuid
+  approvedBy    String?       @map("approved_by") @db.Uuid
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  outlet Outlet          @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  item   InventoryItem   @relation(fields: [tenantId, itemId], references: [tenantId, id])
+  batch  InventoryBatch? @relation(fields: [tenantId, batchId], references: [tenantId, id])
+
+  @@index([tenantId, outletId, createdAt(sort: Desc)])
+  @@map("wastage_logs")
+}
+
+model StockCount {
+  id          String           @id @default(uuid()) @db.Uuid
+  tenantId    String           @map("tenant_id") @db.Uuid
+  outletId    String           @map("outlet_id") @db.Uuid
+  countNumber String           @map("count_number")
+  status      StockCountStatus @default(DRAFT)
+  notes       String?
+  createdBy   String           @map("created_by") @db.Uuid
+  approvedBy  String?          @map("approved_by") @db.Uuid
+  approvedAt  DateTime?        @map("approved_at") @db.Timestamptz(6)
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  outlet Outlet           @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  items  StockCountItem[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, outletId, countNumber])
+  @@index([tenantId, outletId, status])
+  @@map("stock_counts")
+}
+
+model StockCountItem {
+  id                String   @id @default(uuid()) @db.Uuid
+  tenantId          String   @map("tenant_id") @db.Uuid
+  countId           String   @map("count_id") @db.Uuid
+  itemId            String   @map("item_id") @db.Uuid
+  theoreticalMicro  BigInt   @map("theoretical_micro")
+  countedMicro      BigInt   @map("counted_micro")
+  varianceMicro     BigInt   @map("variance_micro")
+  varianceCostPaise BigInt   @map("variance_cost_paise")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  count StockCount    @relation(fields: [tenantId, countId], references: [tenantId, id])
+  item  InventoryItem @relation(fields: [tenantId, itemId], references: [tenantId, id])
+
+  @@unique([tenantId, countId, itemId])
+  @@index([tenantId, countId])
+  @@map("stock_count_items")
+}
+
+model StockTransfer {
+  id                     String              @id @default(uuid()) @db.Uuid
+  tenantId               String              @map("tenant_id") @db.Uuid
+  transferNumber         String              @map("transfer_number")
+  fromOutletId           String              @map("from_outlet_id") @db.Uuid
+  toOutletId             String              @map("to_outlet_id") @db.Uuid
+  status                 StockTransferStatus @default(DRAFT)
+  notes                  String?
+  dispatchIdempotencyKey String?             @map("dispatch_idempotency_key")
+  receiveIdempotencyKey  String?             @map("receive_idempotency_key")
+  cancelIdempotencyKey   String?             @map("cancel_idempotency_key")
+  createdBy              String              @map("created_by") @db.Uuid
+  dispatchedBy           String?             @map("dispatched_by") @db.Uuid
+  dispatchedAt           DateTime?           @map("dispatched_at") @db.Timestamptz(6)
+  receivedBy             String?             @map("received_by") @db.Uuid
+  receivedAt             DateTime?           @map("received_at") @db.Timestamptz(6)
+  cancelledBy            String?             @map("cancelled_by") @db.Uuid
+  cancelledAt            DateTime?           @map("cancelled_at") @db.Timestamptz(6)
+  cancelReason           String?             @map("cancel_reason")
+  createdAt              DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  fromOutlet Outlet              @relation("TransferFromOutlet", fields: [tenantId, fromOutletId], references: [tenantId, id])
+  toOutlet   Outlet              @relation("TransferToOutlet", fields: [tenantId, toOutletId], references: [tenantId, id])
+  items      StockTransferItem[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, transferNumber])
+  @@unique([tenantId, dispatchIdempotencyKey])
+  @@unique([tenantId, receiveIdempotencyKey])
+  @@unique([tenantId, cancelIdempotencyKey])
+  @@index([tenantId, fromOutletId, status])
+  @@index([tenantId, toOutletId, status])
+  @@map("stock_transfers")
+}
+
+model StockTransferItem {
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  transferId    String   @map("transfer_id") @db.Uuid
+  itemId        String   @map("item_id") @db.Uuid
+  quantityMicro BigInt   @map("quantity_micro")
+  unitCostPaise BigInt   @default(0) @map("unit_cost_paise")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  transfer StockTransfer @relation(fields: [tenantId, transferId], references: [tenantId, id])
+  item     InventoryItem @relation(fields: [tenantId, itemId], references: [tenantId, id])
+
+  @@unique([tenantId, transferId, itemId])
+  @@index([tenantId, transferId])
+  @@map("stock_transfer_items")
 }

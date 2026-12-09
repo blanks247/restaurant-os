@@ -11,6 +11,7 @@ const NAV_ITEMS = [
   { href: "/kds", key: "nav.kds" },
   { href: "/shifts", key: "nav.shifts" },
   { href: "/menu", key: "nav.menu" },
+  { href: "/inventory", key: "nav.inventory" },
   { href: "/tables", key: "nav.tables" },
   { href: "/staff", key: "nav.staff" },
   { href: "/onboarding", key: "nav.onboarding" },
