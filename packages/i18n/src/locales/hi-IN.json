@@ -114,13 +114,26 @@
     "noOpenOrders": "कोई होल्ड या खुला बिल नहीं है।"
   },
   "kds": {
+    "new": "नया",
+    "accepted": "स्वीकृत",
     "queued": "कतार में",
     "preparing": "तैयार हो रहा है",
     "ready": "तैयार है",
     "served": "परोसा गया",
+    "acceptOrder": "ऑर्डर स्वीकार करें",
     "startPreparing": "तैयारी शुरू करें",
     "markReady": "तैयार चिह्नित करें",
-    "cancelled": "रद्द किया गया"
+    "markServed": "परोसा चिह्नित करें",
+    "cancelled": "रद्द किया गया",
+    "allStations": "सभी स्टेशन",
+    "rushPriority": "प्राथमिकता",
+    "delayedAlert": "विलंबित",
+    "wsLive": "लाइव वेबसॉकेट",
+    "pollingFallback": "पोलिंग मोड",
+    "toggle86d": "86'd स्टॉक",
+    "noActiveKots": "अभी कोई सक्रिय किचन ऑर्डर नहीं है।",
+    "darkMode": "डार्क KDS",
+    "lightMode": "लाइट KDS"
   },
   "sync": {
     "queueTitle": "ऑफ़लाइन सिंक कतार",

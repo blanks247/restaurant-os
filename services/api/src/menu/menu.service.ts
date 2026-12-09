@@ -2,11 +2,13 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import { createHash } from "crypto";
 import { PrismaClient, withTenantContext } from "@restaurant-os/database";
 import type { AuthenticatedTenantUser } from "@restaurant-os/types";
 import { paiseToRupees, rupeesToPaise } from "@restaurant-os/utils";
+import { KitchenGateway } from "../kitchen/kitchen.gateway";
 import { AuditLogService } from "../security/audit-log.service";
 import type {
   CreateCategoryDto,
@@ -20,6 +22,7 @@ export class MenuService {
   constructor(
     private readonly prisma: PrismaClient,
     private readonly auditLog: AuditLogService,
+    @Optional() private readonly kitchenGateway?: KitchenGateway,
   ) {}
 
   private assertOutletAuthorized(user: AuthenticatedTenantUser, outletId: string): void {
@@ -270,6 +273,11 @@ export class MenuService {
       entityId: productId,
       afterState: { isAvailable: dto.isAvailable, priceOverridePaise },
       ipAddress,
+    });
+
+    this.kitchenGateway?.emitAvailabilityChanged(user.tenantId, outletId, {
+      productId,
+      isAvailable: dto.isAvailable,
     });
 
     return override;

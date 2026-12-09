@@ -8,6 +8,7 @@ import { LanguageSwitcher, useLocale } from "./locale-provider";
 
 const NAV_ITEMS = [
   { href: "/pos", key: "nav.pos" },
+  { href: "/kds", key: "nav.kds" },
   { href: "/shifts", key: "nav.shifts" },
   { href: "/menu", key: "nav.menu" },
   { href: "/tables", key: "nav.tables" },

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { io } from "socket.io-client";
 import {
   DexieOutboxAdapter,
   OfflineOutboxManager,
@@ -18,7 +19,13 @@ import {
 } from "@restaurant-os/utils";
 import { AppShell } from "@/components/app-shell";
 import { useLocale } from "@/components/locale-provider";
-import { apiRequest, ensureActiveOutletId, getActiveOutletId } from "@/lib/api";
+import {
+  API_BASE,
+  apiRequest,
+  ensureActiveOutletId,
+  getActiveOutletId,
+  getSessionToken,
+} from "@/lib/api";
 
 interface CatalogTaxGroup {
   id: string;
@@ -224,6 +231,37 @@ export default function PosPage() {
       window.clearInterval(interval);
     };
   }, [terminalCode]);
+
+  // Live 86'd / availability broadcast listener from Kitchen KDS
+  useEffect(() => {
+    const outletId = getActiveOutletId();
+    const token = getSessionToken();
+    if (!outletId || !token) return;
+    const socket = io(`${API_BASE}/ws/kds`, {
+      auth: { token, outletId },
+      reconnection: true,
+    });
+    socket.on(
+      "menu.availability_changed",
+      (payload: { productId: string; isAvailable: boolean }) => {
+        setCatalog((prev) =>
+          prev
+            ? {
+                ...prev,
+                products: prev.products.map((p) =>
+                  p.id === payload.productId
+                    ? { ...p, isAvailable: payload.isAvailable }
+                    : p,
+                ),
+              }
+            : prev,
+        );
+      },
+    );
+    return () => {
+      socket.disconnect();
+    };
+  }, [catalog?.outletId]);
 
   useEffect(() => {
     async function loadCatalogAndShift() {

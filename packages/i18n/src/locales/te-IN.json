@@ -114,13 +114,26 @@
     "noOpenOrders": "హోల్డ్ లేదా ఓపెన్ బిల్లులు లేవు."
   },
   "kds": {
+    "new": "కొత్తది",
+    "accepted": "అంగీకరించబడింది",
     "queued": "క్యూలో ఉంది",
     "preparing": "తయారవుతోంది",
     "ready": "సిద్ధంగా ఉంది",
     "served": "వడ్డించబడింది",
+    "acceptOrder": "ఆర్డర్ అంగీకరించండి",
     "startPreparing": "తయారీ ప్రారంభించండి",
     "markReady": "సిద్ధమైనట్లు గుర్తించండి",
-    "cancelled": "రద్దు చేయబడింది"
+    "markServed": "వడ్డించినట్లు గుర్తించండి",
+    "cancelled": "రద్దు చేయబడింది",
+    "allStations": "అన్ని స్టేషన్లు",
+    "rushPriority": "అత్యవసరం",
+    "delayedAlert": "ఆలస్యం",
+    "wsLive": "లైవ్ వెబ్‌సాకెట్",
+    "pollingFallback": "పోలింగ్ మోడ్",
+    "toggle86d": "86'd ఐటెమ్స్",
+    "noActiveKots": "ప్రస్తుతం యాక్టివ్ కిచెన్ ఆర్డర్లు లేవు.",
+    "darkMode": "డార్క్ KDS",
+    "lightMode": "లైట్ KDS"
   },
   "sync": {
     "queueTitle": "ఆఫ్‌లైన్ సింక్ క్యూ",

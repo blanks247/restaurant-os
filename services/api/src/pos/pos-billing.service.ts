@@ -6,6 +6,7 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from "@nestjs/common";
+import { Optional } from "@nestjs/common";
 import { Prisma, PrismaClient, withTenantContext } from "@restaurant-os/database";
 import {
   PERMISSIONS,
@@ -19,6 +20,7 @@ import {
   rupeesToPaise,
   type TaxComponentInput,
 } from "@restaurant-os/utils";
+import { KitchenGateway } from "../kitchen/kitchen.gateway";
 import { AuditLogService } from "../security/audit-log.service";
 import { verifySecret } from "../security/password.util";
 import { RateLimiterService } from "../security/rate-limiter.service";
@@ -51,6 +53,7 @@ export class PosBillingService {
     private readonly prisma: PrismaClient,
     private readonly auditLog: AuditLogService,
     private readonly rateLimiter: RateLimiterService,
+    @Optional() private readonly kitchenGateway?: KitchenGateway,
   ) {}
 
   private assertOutletAccess(user: AuthenticatedTenantUser, outletId: string): void {
@@ -152,7 +155,22 @@ export class PosBillingService {
       // Idempotency check
       const existing = await tx.order.findFirst({
         where: { idempotencyKey: dto.idempotencyKey },
-        include: { items: true, kots: true },
+        include: {
+          items: true,
+          kots: {
+            include: {
+              station: { select: { id: true, name: true, code: true } },
+              order: {
+                select: {
+                  id: true,
+                  orderNumber: true,
+                  orderType: true,
+                  table: { select: { tableNumber: true, sectionName: true } },
+                },
+              },
+            },
+          },
+        },
       });
       if (existing) {
         return { order: existing, idempotentReplay: true };
@@ -233,22 +251,39 @@ export class PosBillingService {
         createdItems.push(orderItem);
       }
 
-      // Generate initial persistent KOT
-      await tx.kot.create({
-        data: {
-          tenantId: user.tenantId,
-          outletId: dto.outletId,
-          orderId: order.id,
-          kotNumber: `KOT-${orderNumber.slice(-6)}`,
-          status: "QUEUED",
-          itemsSnapshot: createdItems.map((ci) => ({
-            orderItemId: ci.id,
-            name: ci.productNameSnapshot,
-            quantity: ci.quantity,
-            notes: ci.kitchenNotes,
-          })),
-        },
-      });
+      // Route items by Kitchen Station -> 1 persistent idempotent KOT per station
+      const itemsByStation = new Map<string | null, typeof createdItems>();
+      for (const ci of createdItems) {
+        const prod = productById.get(ci.productId);
+        const stId = prod?.kitchenStationId ?? null;
+        const list = itemsByStation.get(stId) ?? [];
+        list.push(ci);
+        itemsByStation.set(stId, list);
+      }
+
+      let stationIdx = 1;
+      for (const [stationId, stItems] of itemsByStation.entries()) {
+        const suffixPart = itemsByStation.size > 1 ? `-S${stationIdx++}` : "";
+        await tx.kot.create({
+          data: {
+            tenantId: user.tenantId,
+            outletId: dto.outletId,
+            orderId: order.id,
+            stationId,
+            kotNumber: `KOT-${orderNumber.slice(-6)}${suffixPart}`,
+            idempotencyKey: `kot:${order.id}:${stationId ?? "default"}`,
+            status: "NEW",
+            itemsSnapshot: stItems.map((ci) => ({
+              orderItemId: ci.id,
+              productId: ci.productId,
+              name: ci.productNameSnapshot,
+              quantity: ci.quantity,
+              notes: ci.kitchenNotes,
+              status: "NEW",
+            })),
+          },
+        });
+      }
 
       if (dto.tableId) {
         await tx.diningTable.updateMany({
@@ -259,13 +294,36 @@ export class PosBillingService {
 
       const fullOrder = await tx.order.findFirstOrThrow({
         where: { id: order.id },
-        include: { items: true, kots: true },
+        include: {
+          items: true,
+          kots: {
+            include: {
+              station: { select: { id: true, name: true, code: true } },
+              order: {
+                select: {
+                  id: true,
+                  orderNumber: true,
+                  orderType: true,
+                  table: { select: { tableNumber: true, sectionName: true } },
+                },
+              },
+            },
+          },
+        },
       });
 
       return { order: fullOrder, idempotentReplay: false };
     });
 
     if (!result.idempotentReplay) {
+      for (const kot of result.order.kots) {
+        this.kitchenGateway?.emitKotCreated(
+          user.tenantId,
+          dto.outletId,
+          kot.stationId,
+          kot,
+        );
+      }
       await this.auditLog.record({
         tenantId: user.tenantId,
         outletId: dto.outletId,

@@ -372,6 +372,8 @@ enum OrderItemStatus {
 }
 
 enum KotStatus {
+  NEW
+  ACCEPTED
   QUEUED
   PREPARING
   READY
@@ -752,24 +754,29 @@ model OrderItem {
 }
 
 model Kot {
-  id            String    @id @default(uuid()) @db.Uuid
-  tenantId      String    @map("tenant_id") @db.Uuid
-  outletId      String    @map("outlet_id") @db.Uuid
-  orderId       String    @map("order_id") @db.Uuid
-  stationId     String?   @map("station_id") @db.Uuid
-  kotNumber     String    @map("kot_number")
-  status        KotStatus @default(QUEUED)
-  priority      Int       @default(0)
-  itemsSnapshot Json      @default("[]") @map("items_snapshot")
-  firedAt       DateTime  @default(now()) @map("fired_at") @db.Timestamptz(6)
-  prepStartedAt DateTime? @map("prep_started_at") @db.Timestamptz(6)
-  readyAt       DateTime? @map("ready_at") @db.Timestamptz(6)
-  servedAt      DateTime? @map("served_at") @db.Timestamptz(6)
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  outletId       String    @map("outlet_id") @db.Uuid
+  orderId        String    @map("order_id") @db.Uuid
+  stationId      String?   @map("station_id") @db.Uuid
+  kotNumber      String    @map("kot_number")
+  idempotencyKey String?   @map("idempotency_key")
+  status         KotStatus @default(NEW)
+  priority       Int       @default(0)
+  itemsSnapshot  Json      @default("[]") @map("items_snapshot")
+  firedAt        DateTime  @default(now()) @map("fired_at") @db.Timestamptz(6)
+  acceptedAt     DateTime? @map("accepted_at") @db.Timestamptz(6)
+  prepStartedAt  DateTime? @map("prep_started_at") @db.Timestamptz(6)
+  readyAt        DateTime? @map("ready_at") @db.Timestamptz(6)
+  servedAt       DateTime? @map("served_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   order   Order           @relation(fields: [tenantId, orderId], references: [tenantId, id])
   station KitchenStation? @relation(fields: [tenantId, stationId], references: [tenantId, id])
 
+  @@unique([tenantId, idempotencyKey])
   @@index([tenantId, outletId, status, firedAt])
+  @@index([tenantId, outletId, updatedAt])
   @@map("kots")
 }
 

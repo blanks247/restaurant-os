@@ -114,13 +114,26 @@
     "noOpenOrders": "No held or open unbilled orders."
   },
   "kds": {
+    "new": "New",
+    "accepted": "Accepted",
     "queued": "Queued",
     "preparing": "Preparing",
     "ready": "Ready",
     "served": "Served",
+    "acceptOrder": "Accept Order",
     "startPreparing": "Start Preparing",
     "markReady": "Mark Ready",
-    "cancelled": "Cancelled"
+    "markServed": "Mark Served",
+    "cancelled": "Cancelled",
+    "allStations": "All Stations",
+    "rushPriority": "RUSH",
+    "delayedAlert": "DELAYED",
+    "wsLive": "Live WebSocket",
+    "pollingFallback": "Polling Fallback",
+    "toggle86d": "86'd Items",
+    "noActiveKots": "No active kitchen orders right now.",
+    "darkMode": "Dark KDS",
+    "lightMode": "Light KDS"
   },
   "sync": {
     "queueTitle": "Offline Sync Queue",
