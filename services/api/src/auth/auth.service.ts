@@ -291,7 +291,7 @@ export class AuthService {
 
     this.rateLimiter.reset(rateKey);
 
-    const authUser = this.buildAuthenticatedUser(user);
+    const authUser = await this.buildAuthenticatedUserWithOutlets(user);
     const rawRefresh = this.createRawRefreshToken();
     const familyId = randomUUID();
 
@@ -432,7 +432,7 @@ export class AuthService {
       });
     });
 
-    const authUser = this.buildAuthenticatedUser(existing.user);
+    const authUser = await this.buildAuthenticatedUserWithOutlets(existing.user);
     return {
       accessToken: this.signAccessToken(authUser),
       refreshToken: nextRawRefresh,
@@ -594,6 +594,36 @@ export class AuthService {
       });
     });
     return { preferredLocale };
+  }
+
+  private async buildAuthenticatedUserWithOutlets(user: {
+    id: string;
+    tenantId: string;
+    email: string;
+    fullName: string;
+    preferredLocale: string;
+    outletRoles: Array<{
+      outletId: string | null;
+      isAllOutlets: boolean;
+      role: {
+        code: string;
+        maxDiscountPct: number;
+        rolePermissions: Array<{ permission: { code: string } }>;
+      };
+    }>;
+  }): Promise<AuthenticatedTenantUser> {
+    const base = this.buildAuthenticatedUser(user);
+    if (base.isAllOutlets && base.allowedOutletIds.length === 0) {
+      const outlets = await withTenantContext(this.prisma, user.tenantId, (tx) =>
+        tx.outlet.findMany({
+          where: { deletedAt: null, isActive: true },
+          select: { id: true },
+          orderBy: { createdAt: "asc" },
+        }),
+      );
+      base.allowedOutletIds = outlets.map((o) => o.id);
+    }
+    return base;
   }
 
   private buildAuthenticatedUser(user: {

@@ -5,6 +5,43 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Added — Phase 5 Milestone 5.4 (Real-Time Kitchen Order Management — KOT & KDS)
+- Added additive Prisma migration `20261209000000_phase5_4_kds_enhancements` extending `KotStatus` with `NEW` and `ACCEPTED`, adding `idempotency_key`, `accepted_at`, and `updated_at` on `kots`, and enforcing unique `(tenant_id, idempotency_key)` deduplication.
+- Implemented `KitchenGateway` (`/ws/kds` Socket.IO namespace) with strict server-side JWT verification, client `tenantId` override rejection, PostgreSQL RLS outlet ownership verification (even for `isAllOutlets` users), `KDS_VIEW`/`POS_ORDER_CREATE` permission enforcement, tenant/outlet/station room scoping (`tenant:{t}:outlet:{o}` & `...:station:{s}`), and UUIDv7 `eventId` envelopes for `kot.created`, `kot.updated`, and `menu.availability_changed`.
+- Implemented `KitchenService` & `KitchenController` (`GET /api/v1/kds/kots` with station filtering and `updatedAfter` HTTP polling fallback, idempotent `PATCH /api/v1/kds/kots/:id/status` for `NEW → ACCEPTED → PREPARING → READY → SERVED`, `PATCH /api/v1/kds/kots/:id/priority`, and item-level `PATCH /api/v1/kds/kots/:id/items/:orderItemId` with partial completion and automatic KOT `READY` advancement), all audited in `audit_logs`.
+- Integrated station-based KOT routing into `PosBillingService.createOrder()` (grouping items by `product.kitchenStationId` into persistent idempotent station KOTs and broadcasting live) and live 86'd availability broadcasts into `MenuService.toggleOutletAvailability()`.
+- Built responsive multilingual `/kds` screen (`en-IN`, `hi-IN`, `te-IN`) with live Socket.IO updates, 10s HTTP polling fallback, automatic zero-loss reconnect recovery from PostgreSQL, 1s prep timers with delayed-order alerts (`>10m` amber, `>15m` red), Rush priority toggles, item-level partial completion, Dark/Light KDS toggle, and 86'd drawer; wired live 86'd Socket.IO updates into `/pos`.
+- Verified with 32/32 unit/i18n/offline/GST/security tests and 17/17 live PostgreSQL 16 + live Socket.IO WebSocket RLS tests (including multi-station routing, concurrent POS terminals, cross-tenant WebSocket rejection, live KOT & 86'd broadcasts, and disconnect/reconnect recovery).
+
+### Added — Phase 5 Milestone 5.3 (Offline-First POS Billing, Crash-Safe Carts & Multi-Terminal Sync Engine)
+- Upgraded `@restaurant-os/offline` (`RestaurantOsDexieDb` v2) with local catalog snapshot caching (`ETag`), crash-safe `draftCarts` persistence, collision-free terminal code generation (`T-XXXX`) and monotonic offline bill numbering (`T-XXXX-OFF-0001`), and `resetFailedBackoff()` retry controls.
+- Implemented `SyncService` & `SyncController` (`POST /api/v1/sync/push`, `GET /api/v1/sync/pull`) with UUIDv7 idempotency deduplication (`idempotency_keys`), atomic concurrency-safe GST invoice allocation across simultaneous terminals, strict offline payment safety (unverified UPI/Card remains `OFFLINE_RECORDED`/`UNPAID`), conflict preservation (`CONFLICT_FLAGGED` + `SYNC_CONFLICT_FLAGGED` audit log), and `ETag`-optimized pull updates.
+- Wired offline catalog caching, crash-safe cart recovery, seamless offline billing on network loss, auto-sync on reconnect, and localized (`en-IN`, `hi-IN`, `te-IN`) Offline Sync Queue modal into `/pos`.
+- Verified with 32/32 unit/55-bill-chaos/browser-restart tests, 14/14 live PostgreSQL 16 RLS tests (including 54 simultaneous offline bills across 3 terminals + duplicate replay), and live browser outage-to-reconnect verification.
+
+### Added — Phase 5 Milestone 5.2 Completion (Hold/Resume UI, Split & Merge Bills, Full PG16 Coverage)
+- Implemented transactional, idempotent `POST /api/v1/orders/:id/split` (Split Bills) and transactional `POST /api/v1/orders/merge` (Merge Bills, marking source orders `CANCELLED` without hard-deletion and releasing unused tables) with outlet authorization and immutable audit logs.
+- Added Hold Bill (`F4`), Held/Open Bills Drawer, Resume Order, Split Bill item selector, and Merge Bills controls to `/pos` with full `en-IN`, `hi-IN`, and `te-IN` localization.
+- Expanded unit tests (`@restaurant-os/utils`: exclusive/inclusive 18% IGST) and live PostgreSQL 16 RLS tests (`pos-billing.rls.spec.ts`: Hold/Resume, Split Bills + idempotency, Merge Bills, `voidBill` with Manager PIN + paid-bill void guard, `CASH_IN`, `DELIVERY`, `PICKUP`, and `IGST 18%`).
+
+### Added — Phase 5 Milestone 5.2 (Fast POS, Concurrent GST Invoicing, Split Payments, Refunds & Cash Shifts)
+- Implemented `RegisterShiftService` & `PosController` shift endpoints (`/shifts/open`, `/shifts/:id/cash-movement`, `/shifts/:id/close`) with blind-count reconciliation, automatic expected cash computation, and mandatory variance notes.
+- Implemented `PosBillingService` (`/orders`, `/orders/:id/hold`, `/orders/:id/resume`, `/orders/:id/finalize-bill`, `/bills/:id/payments`, `/bills/:id/void`, `/bills/:id/refund`):
+  - Concurrency-safe atomic outlet/FY invoice numbering (`outlet_invoice_sequences` UPSERT row lock).
+  - Exact integer-paise GST calculation (`CGST`/`SGST`/`IGST`, inclusive/exclusive) via `@restaurant-os/utils`.
+  - Split/partial/failed payment handling with strict UPI/Card verification (unverified `PENDING_CONFIRMATION`/`FAILED`/`OFFLINE_RECORDED` never advance bill to `PAID`) and idempotency deduplication.
+  - Role-capped discounts + rate-limited Manager PIN override for discounts, voids, and refunds with mandatory reason codes and immutable audit logs.
+- Fixed Owner `allowedOutletIds` population on `login()`/`refresh()` and added `ensureActiveOutletId()` fallback in `apps/web` (caught during live browser verification).
+- Built responsive multilingual `/pos` (split-screen POS, `F2`/`F9` shortcuts, mid-cart `EN`/`HI`/`TE` switching with zero cart loss, split-payment modal, 80mm thermal receipt preview) and `/shifts` screens.
+- Verified with 29/29 unit tests, 11/11 live PostgreSQL 16 RLS/concurrent-billing tests, and live browser end-to-end POS verification in English and Telugu.
+
+### Added — Phase 5 Milestone 5.1 (Schema, FORCE RLS, Onboarding, Menu, Tables, Stations & Staff)
+- Added 20 tenant-scoped Phase 5 tables to `schema.prisma` and deterministic SQL migration `20261208100000_phase5_core_operations` with composite `(tenant_id, id)` foreign keys, concurrency-safe `outlet_invoice_sequences`, `PaymentVerificationStatus`, and `is_demo` separation flags.
+- Added `20261208100001_phase5_rls_policies` enabling `FORCE ROW LEVEL SECURITY` on all 20 new tables plus `prevent_financial_hard_delete()` PostgreSQL trigger blocking hard deletion of non-demo `orders`/`bills`.
+- Implemented NestJS `OnboardingModule` (status, step save/resume, localized `EN`/`HI`/`TE` sample import, and guarded demo-data reset requiring `DELETE_DEMO_DATA` confirmation and refusing if real transactions exist), `OperationsModule` (outlets, tables, kitchen stations, staff with `scrypt`-hashed PINs), and `MenuModule` (tax groups, localized categories/products, 86'd availability toggle, and `ETag`-cached `/api/v1/pos/catalog-snapshot`).
+- Expanded `@restaurant-os/i18n` (`en-IN`, `hi-IN`, `te-IN`) with 100% key parity and built responsive Next.js screens (`/onboarding`, `/menu`, `/tables`, `/staff`) inside a shared multilingual `AppShell`.
+- Verified with 29/29 unit tests and 9/9 live PostgreSQL 16 RLS/composite-FK/immutability integration tests.
+
 ### Fixed & Verified — Phase 4 Pre-Merge Security & Live PostgreSQL 16 Hardening
 - Added initial deterministic Prisma SQL migrations (`20261208000000_init_phase4_foundation` and `20261208000001_enable_rls_and_auth_lookups`) so `prisma migrate deploy` creates all tables, enables `FORCE ROW LEVEL SECURITY`, and installs narrow `SECURITY DEFINER` auth routing functions (`auth_email_exists`, `auth_resolve_login_tenant`, `auth_resolve_refresh_token_tenant`) with fixed `search_path = pg_catalog, public` and least-privilege `EXECUTE` grants (never exposing password hashes or PII).
 - Updated `AuthService` (`register`, `login`, `refresh`, `logout`) to route via narrow lookup functions and execute all password, role, and token operations strictly inside `withTenantContext()` under PostgreSQL RLS.

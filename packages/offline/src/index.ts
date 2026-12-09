@@ -13,7 +13,31 @@ export interface OutboxRecord<TPayload = Record<string, unknown>>
   retryCount: number;
   nextRetryAt: number;
   lastError?: string;
+  serverInvoiceNumber?: string;
+  serverOrderId?: string;
   syncedAt?: number;
+}
+
+export interface CachedCatalogRecord<TCatalog = unknown> {
+  key: string;
+  outletId: string;
+  etag: string;
+  updatedAt: number;
+  data: TCatalog;
+}
+
+export interface DraftCartRecord<TCart = unknown> {
+  key: string;
+  outletId: string;
+  updatedAt: number;
+  data: TCart;
+}
+
+export interface TerminalMetaRecord {
+  key: string;
+  terminalCode: string;
+  lastOfflineSeq: number;
+  updatedAt: number;
 }
 
 const FORBIDDEN_OFFLINE_KEYS = new Set([
@@ -56,7 +80,7 @@ export function assertNoSensitiveOfflinePayload(value: unknown, path = "payload"
 }
 
 /**
- * Generates a RFC 9562 time-ordered UUIDv7 string using Web Crypto or Node Crypto.
+ * Generates an RFC 9562 time-ordered UUIDv7 string using Web Crypto or Node Crypto.
  */
 export function generateUuidV7(nowMs: number = Date.now()): string {
   const bytes = new Uint8Array(16);
@@ -68,7 +92,6 @@ export function generateUuidV7(nowMs: number = Date.now()): string {
     }
   }
 
-  // 48-bit big-endian Unix timestamp in milliseconds
   bytes[0] = (nowMs / 2 ** 40) & 0xff;
   bytes[1] = (nowMs / 2 ** 32) & 0xff;
   bytes[2] = (nowMs / 2 ** 24) & 0xff;
@@ -76,12 +99,23 @@ export function generateUuidV7(nowMs: number = Date.now()): string {
   bytes[4] = (nowMs / 2 ** 8) & 0xff;
   bytes[5] = nowMs & 0xff;
 
-  // Version 7 & RFC 4122 variant
   bytes[6] = (bytes[6] & 0x0f) | 0x70;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
 
   const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export function generateTerminalCode(): string {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = new Uint8Array(4);
+  if (typeof globalThis.crypto !== "undefined" && globalThis.crypto.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 4; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  const suffix = Array.from(bytes, (b) => chars[b % chars.length]).join("");
+  return `T-${suffix}`;
 }
 
 export interface OutboxStorageAdapter {
@@ -90,17 +124,32 @@ export interface OutboxStorageAdapter {
   listAll(): Promise<OutboxRecord[]>;
   deleteByKey(idempotencyKey: string): Promise<void>;
   clearCatalogCache(): Promise<void>;
+  getCatalog?<TCatalog>(outletId: string): Promise<CachedCatalogRecord<TCatalog> | undefined>;
+  putCatalog?<TCatalog>(record: CachedCatalogRecord<TCatalog>): Promise<void>;
+  getDraftCart?<TCart>(outletId: string): Promise<DraftCartRecord<TCart> | undefined>;
+  putDraftCart?<TCart>(record: DraftCartRecord<TCart>): Promise<void>;
+  clearDraftCart?(outletId: string): Promise<void>;
+  getTerminalMeta?(): Promise<TerminalMetaRecord | undefined>;
+  putTerminalMeta?(meta: TerminalMetaRecord): Promise<void>;
 }
 
 class RestaurantOsDexieDb extends Dexie {
   outbox!: Table<OutboxRecord, string>;
-  catalogCache!: Table<{ key: string; updatedAt: number; data: unknown }, string>;
+  catalogCache!: Table<CachedCatalogRecord, string>;
+  draftCarts!: Table<DraftCartRecord, string>;
+  terminalMeta!: Table<TerminalMetaRecord, string>;
 
   constructor(dbName = "restaurantos_pos_offline_v1") {
     super(dbName);
     this.version(1).stores({
       outbox: "idempotencyKey, status, nextRetryAt, outletId, clientTimestamp",
       catalogCache: "key, updatedAt",
+    });
+    this.version(2).stores({
+      outbox: "idempotencyKey, status, nextRetryAt, outletId, clientTimestamp",
+      catalogCache: "key, outletId, updatedAt",
+      draftCarts: "key, outletId, updatedAt",
+      terminalMeta: "key",
     });
   }
 }
@@ -131,11 +180,49 @@ export class DexieOutboxAdapter implements OutboxStorageAdapter {
   async clearCatalogCache(): Promise<void> {
     await this.db.catalogCache.clear();
   }
+
+  async getCatalog<TCatalog>(
+    outletId: string,
+  ): Promise<CachedCatalogRecord<TCatalog> | undefined> {
+    return (await this.db.catalogCache.get(`catalog:${outletId}`)) as
+      | CachedCatalogRecord<TCatalog>
+      | undefined;
+  }
+
+  async putCatalog<TCatalog>(record: CachedCatalogRecord<TCatalog>): Promise<void> {
+    await this.db.catalogCache.put(record);
+  }
+
+  async getDraftCart<TCart>(
+    outletId: string,
+  ): Promise<DraftCartRecord<TCart> | undefined> {
+    return (await this.db.draftCarts.get(`cart:${outletId}`)) as
+      | DraftCartRecord<TCart>
+      | undefined;
+  }
+
+  async putDraftCart<TCart>(record: DraftCartRecord<TCart>): Promise<void> {
+    await this.db.draftCarts.put(record);
+  }
+
+  async clearDraftCart(outletId: string): Promise<void> {
+    await this.db.draftCarts.delete(`cart:${outletId}`);
+  }
+
+  async getTerminalMeta(): Promise<TerminalMetaRecord | undefined> {
+    return this.db.terminalMeta.get("default");
+  }
+
+  async putTerminalMeta(meta: TerminalMetaRecord): Promise<void> {
+    await this.db.terminalMeta.put(meta);
+  }
 }
 
 export interface SyncPushResultItem {
   idempotencyKey: string;
   status: OfflineSyncStatus;
+  serverInvoiceNumber?: string;
+  serverOrderId?: string;
   error?: string;
 }
 
@@ -144,14 +231,94 @@ export type SyncTransportFn = (
 ) => Promise<SyncPushResultItem[]>;
 
 /**
- * Reliable offline outbox manager:
+ * Reliable offline POS persistence & outbox manager:
  * - Blocks sensitive credentials from local storage
+ * - Persists outlet catalog snapshots (with ETag) & crash-safe draft carts
+ * - Allocates collision-free terminal-prefixed offline bill references (e.g., T-K8M2-OFF-0001)
  * - Guarantees unique UUIDv7 idempotency keys & duplicate prevention
  * - Preserves failed transactions with exponential backoff retry
- * - Protects unsynced revenue transactions during logout cleanup
  */
 export class OfflineOutboxManager {
   constructor(private readonly storage: OutboxStorageAdapter) {}
+
+  async getOrCreateTerminalCode(): Promise<string> {
+    if (!this.storage.getTerminalMeta || !this.storage.putTerminalMeta) {
+      return generateTerminalCode();
+    }
+    const existing = await this.storage.getTerminalMeta();
+    if (existing) return existing.terminalCode;
+
+    const terminalCode = generateTerminalCode();
+    await this.storage.putTerminalMeta({
+      key: "default",
+      terminalCode,
+      lastOfflineSeq: 0,
+      updatedAt: Date.now(),
+    });
+    return terminalCode;
+  }
+
+  async allocateOfflineRef(): Promise<{ terminalCode: string; offlineRef: string }> {
+    const terminalCode = await this.getOrCreateTerminalCode();
+    let nextSeq = 1;
+    if (this.storage.getTerminalMeta && this.storage.putTerminalMeta) {
+      const meta = await this.storage.getTerminalMeta();
+      nextSeq = (meta?.lastOfflineSeq ?? 0) + 1;
+      await this.storage.putTerminalMeta({
+        key: "default",
+        terminalCode,
+        lastOfflineSeq: nextSeq,
+        updatedAt: Date.now(),
+      });
+    }
+    const offlineRef = `${terminalCode}-OFF-${String(nextSeq).padStart(4, "0")}`;
+    return { terminalCode, offlineRef };
+  }
+
+  async saveCatalogSnapshot<TCatalog>(
+    outletId: string,
+    etag: string,
+    data: TCatalog,
+  ): Promise<void> {
+    if (!this.storage.putCatalog) return;
+    await this.storage.putCatalog({
+      key: `catalog:${outletId}`,
+      outletId,
+      etag,
+      updatedAt: Date.now(),
+      data,
+    });
+  }
+
+  async loadCatalogSnapshot<TCatalog>(
+    outletId: string,
+  ): Promise<CachedCatalogRecord<TCatalog> | undefined> {
+    if (!this.storage.getCatalog) return undefined;
+    return this.storage.getCatalog<TCatalog>(outletId);
+  }
+
+  async saveDraftCart<TCart>(outletId: string, data: TCart): Promise<void> {
+    assertNoSensitiveOfflinePayload(data, "draftCart");
+    if (!this.storage.putDraftCart) return;
+    await this.storage.putDraftCart({
+      key: `cart:${outletId}`,
+      outletId,
+      updatedAt: Date.now(),
+      data,
+    });
+  }
+
+  async loadDraftCart<TCart>(
+    outletId: string,
+  ): Promise<DraftCartRecord<TCart> | undefined> {
+    if (!this.storage.getDraftCart) return undefined;
+    return this.storage.getDraftCart<TCart>(outletId);
+  }
+
+  async clearDraftCart(outletId: string): Promise<void> {
+    if (!this.storage.clearDraftCart) return;
+    await this.storage.clearDraftCart(outletId);
+  }
 
   async enqueue<TPayload extends Record<string, unknown>>(params: {
     idempotencyKey?: string;
@@ -185,9 +352,22 @@ export class OfflineOutboxManager {
     return record;
   }
 
+  async listOutbox(): Promise<OutboxRecord[]> {
+    return this.storage.listAll();
+  }
+
   async getPendingCount(): Promise<number> {
     const all = await this.storage.listAll();
     return all.filter((r) => r.status === "PENDING" || r.status === "FAILED").length;
+  }
+
+  async resetFailedBackoff(): Promise<void> {
+    const all = await this.storage.listAll();
+    for (const item of all) {
+      if (item.status === "FAILED") {
+        await this.storage.put({ ...item, nextRetryAt: 0 });
+      }
+    }
   }
 
   async syncDueEvents(
@@ -213,14 +393,23 @@ export class OfflineOutboxManager {
 
     try {
       const results = await transport(
-        due.map(({ idempotencyKey, terminalCode, outletId, eventType, clientTimestamp, payload }) => ({
-          idempotencyKey,
-          terminalCode,
-          outletId,
-          eventType,
-          clientTimestamp,
-          payload,
-        })),
+        due.map(
+          ({
+            idempotencyKey,
+            terminalCode,
+            outletId,
+            eventType,
+            clientTimestamp,
+            payload,
+          }) => ({
+            idempotencyKey,
+            terminalCode,
+            outletId,
+            eventType,
+            clientTimestamp,
+            payload,
+          }),
+        ),
       );
 
       const resultByKey = new Map(results.map((r) => [r.idempotencyKey, r]));
@@ -245,6 +434,8 @@ export class OfflineOutboxManager {
             ...item,
             status: "SYNCED",
             syncedAt: nowMs,
+            serverInvoiceNumber: res.serverInvoiceNumber,
+            serverOrderId: res.serverOrderId,
             lastError: undefined,
           });
           synced++;
@@ -252,6 +443,9 @@ export class OfflineOutboxManager {
           await this.storage.put({
             ...item,
             status: "CONFLICT",
+            syncedAt: nowMs,
+            serverInvoiceNumber: res.serverInvoiceNumber,
+            serverOrderId: res.serverOrderId,
             lastError: res.error ?? "Conflict flagged by server",
           });
           conflicts++;
@@ -285,9 +479,6 @@ export class OfflineOutboxManager {
     }
   }
 
-  /**
-   * Retention policy: prunes already-synced records older than `retentionDays` (default 7 days).
-   */
   async pruneSyncedRecords(retentionDays = 7, nowMs: number = Date.now()): Promise<number> {
     const cutoff = nowMs - retentionDays * 86400_000;
     const all = await this.storage.listAll();
@@ -301,10 +492,6 @@ export class OfflineOutboxManager {
     return pruned;
   }
 
-  /**
-   * Logout cleanup policy:
-   * Always clears cached menu/catalog data, but NEVER silently deletes unsynced bills.
-   */
   async cleanupOnLogout(): Promise<{ clearedCatalog: boolean; unsyncedRemaining: number }> {
     await this.storage.clearCatalogCache();
     const all = await this.storage.listAll();

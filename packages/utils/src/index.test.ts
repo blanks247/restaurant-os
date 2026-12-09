@@ -84,6 +84,30 @@ describe("Financial & GST Calculation Engine", () => {
     expect(expected).toBe(rupeesToPaise(15500));
   });
 
+  it("calculates exclusive and inclusive 18% IGST accurately in paise", () => {
+    const igst18 = [{ name: "IGST", ratePct: 18 }];
+    const excl = calculateGst({
+      amountRupees: 1000,
+      isTaxInclusive: false,
+      components: igst18,
+    });
+    expect(excl.taxableRupees).toBe(1000);
+    expect(excl.taxTotalRupees).toBe(180);
+    expect(excl.grossTotalRupees).toBe(1180);
+    expect(excl.breakdown).toEqual([
+      { name: "IGST", ratePct: 18, amountPaise: 18000, amountRupees: 180 },
+    ]);
+
+    const incl = calculateGst({
+      amountRupees: 1180,
+      isTaxInclusive: true,
+      components: igst18,
+    });
+    expect(incl.taxablePaise).toBe(100000);
+    expect(incl.taxTotalPaise).toBe(18000);
+    expect(incl.grossTotalPaise).toBe(118000);
+  });
+
   it("formats Indian currency with lakh grouping", () => {
     expect(formatCurrency(125000, "en-IN")).toContain("1,25,000.00");
   });
