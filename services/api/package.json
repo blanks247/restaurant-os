@@ -8,7 +8,7 @@
     "dev": "tsx watch src/main.ts",
     "start": "node dist/main.js",
     "test": "vitest run --exclude **/*.rls.spec.ts",
-    "test:rls": "vitest run .rls.spec.ts"
+    "test:rls": "vitest run .rls.spec.ts --no-file-parallelism"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.7",

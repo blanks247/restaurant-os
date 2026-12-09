@@ -185,3 +185,324 @@ export function calculateShiftExpectedCashPaise(params: {
     params.cashRefundsPaise
   );
 }
+
+/**
+ * Phase 6 Inventory Precision Engine:
+ * - All stock quantities use integer micro-base units (1 base unit = 1000 micro-units).
+ *   Example: 1 g = 1000n, 1 kg = 1_000_000n, 1 ml = 1000n, 1 L = 1_000_000n, 1 pcs = 1000n.
+ * - All unit costs & valuations use integer paise per base unit (BigInt).
+ * - All API payloads serialize BigInt values as exact decimal strings to avoid JS Number precision loss.
+ */
+export const MICRO_UNIT_SCALE = 1000n;
+
+export function parseBigIntStrict(
+  value: string | number | bigint,
+  fieldName: string = "value",
+): bigint {
+  if (typeof value === "bigint") {
+    return value;
+  }
+  if (typeof value === "number") {
+    if (!Number.isSafeInteger(value)) {
+      throw new Error(`${fieldName} must be a safe integer or decimal string`);
+    }
+    return BigInt(value);
+  }
+  const trimmed = value.trim();
+  if (!/^-?\d+$/.test(trimmed)) {
+    throw new Error(`${fieldName} must be a valid integer string`);
+  }
+  return BigInt(trimmed);
+}
+
+export function quantityToMicroUnits(
+  quantity: number,
+  factorToBaseUnits: number = 1,
+): bigint {
+  if (!Number.isFinite(quantity) || !Number.isFinite(factorToBaseUnits) || factorToBaseUnits <= 0) {
+    throw new Error("Invalid quantity or unit conversion factor");
+  }
+  return BigInt(Math.round(quantity * factorToBaseUnits * 1000));
+}
+
+export function microUnitsToDisplay(microUnits: bigint | string): string {
+  const val = typeof microUnits === "string" ? parseBigIntStrict(microUnits) : microUnits;
+  const neg = val < 0n;
+  const abs = neg ? -val : val;
+  const whole = abs / MICRO_UNIT_SCALE;
+  const frac = abs % MICRO_UNIT_SCALE;
+  if (frac === 0n) {
+    return `${neg ? "-" : ""}${whole.toString()}`;
+  }
+  const fracStr = frac.toString().padStart(3, "0").replace(/0+$/, "");
+  return `${neg ? "-" : ""}${whole.toString()}.${fracStr}`;
+}
+
+/**
+ * Computes exact stock line value in integer paise using half-up integer rounding.
+ * unitCostPaisePerBase is paise per 1 base unit (= 1000 micro-units).
+ */
+export function computeStockLineValuePaise(
+  qtyMicro: bigint,
+  unitCostPaisePerBase: bigint,
+): bigint {
+  if (unitCostPaisePerBase < 0n) {
+    throw new Error("Unit cost cannot be negative");
+  }
+  if (qtyMicro === 0n || unitCostPaisePerBase === 0n) {
+    return 0n;
+  }
+  const neg = qtyMicro < 0n;
+  const absQty = neg ? -qtyMicro : qtyMicro;
+  const paise = (absQty * unitCostPaisePerBase + MICRO_UNIT_SCALE / 2n) / MICRO_UNIT_SCALE;
+  return neg ? -paise : paise;
+}
+
+export interface WacCalculationInput {
+  currentQtyMicro: bigint;
+  currentWacPaisePerBase: bigint;
+  incomingQtyMicro: bigint;
+  incomingUnitCostPaisePerBase: bigint;
+}
+
+export interface WacCalculationResult {
+  newQtyMicro: bigint;
+  newWacPaisePerBase: bigint;
+  newTotalValuePaise: bigint;
+  incomingTotalCostPaise: bigint;
+}
+
+/**
+ * Concurrency-safe, zero-float Moving Weighted Average Cost (WAC) calculation.
+ * Preserves exact integer precision across arbitrarily large stock balances.
+ */
+export function computeWeightedAverageCost(
+  input: WacCalculationInput,
+): WacCalculationResult {
+  const {
+    currentQtyMicro,
+    currentWacPaisePerBase,
+    incomingQtyMicro,
+    incomingUnitCostPaisePerBase,
+  } = input;
+
+  if (incomingQtyMicro <= 0n) {
+    throw new Error("Incoming quantity for WAC calculation must be positive");
+  }
+  if (incomingUnitCostPaisePerBase < 0n || currentWacPaisePerBase < 0n) {
+    throw new Error("Unit cost cannot be negative");
+  }
+
+  const incomingTotalCostPaise = computeStockLineValuePaise(
+    incomingQtyMicro,
+    incomingUnitCostPaisePerBase,
+  );
+  const newQtyMicro = currentQtyMicro + incomingQtyMicro;
+
+  let newWacPaisePerBase: bigint;
+  if (currentQtyMicro <= 0n || newQtyMicro <= 0n) {
+    newWacPaisePerBase = incomingUnitCostPaisePerBase;
+  } else {
+    const numerator =
+      currentQtyMicro * currentWacPaisePerBase +
+      incomingQtyMicro * incomingUnitCostPaisePerBase;
+    newWacPaisePerBase = (numerator + newQtyMicro / 2n) / newQtyMicro;
+  }
+
+  const newTotalValuePaise =
+    newQtyMicro > 0n
+      ? computeStockLineValuePaise(newQtyMicro, newWacPaisePerBase)
+      : 0n;
+
+  return {
+    newQtyMicro,
+    newWacPaisePerBase,
+    newTotalValuePaise,
+    incomingTotalCostPaise,
+  };
+}
+
+/**
+ * Recursively converts BigInt fields to exact decimal strings for safe JSON API responses.
+ */
+export function serializeBigInts<T>(value: T): unknown {
+  if (typeof value === "bigint") {
+    return value.toString();
+  }
+  if (value === null || value === undefined) {
+    return value;
+  }
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => serializeBigInts(item));
+  }
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = serializeBigInts(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+/**
+ * Phase 6.2 + 6.3 Pure Integer Recipe Costing, Contribution Margin & Smart Reorder Math.
+ * NEVER uses floating-point accumulation for monetary values.
+ * IMPORTANT: Contribution Margin = Selling Price - Total Recipe Cost (Food + Packaging + Labor).
+ * Contribution Margin is NOT Net Business Profit (which also deducts rent, utilities, overheads).
+ */
+export interface RecipeIngredientCostInput {
+  quantityMicro: bigint;
+  /** Wastage / trim buffer in basis points (e.g. 500 = 5.00% extra ingredient required) */
+  wastageBufferBps: number;
+  unitCostPaisePerBase: bigint;
+  isPackaging: boolean;
+}
+
+export interface RecipeCostResult {
+  ingredientCostPaise: bigint;
+  packagingCostPaise: bigint;
+  laborCostPaise: bigint;
+  totalRecipeCostPaise: bigint;
+  sellingPricePaise: bigint;
+  /** Food + packaging + labor cost as basis points of selling price (e.g. 3250 = 32.50%) */
+  foodCostBps: number;
+  /** Selling Price minus Total Recipe Cost (NOT net profit) */
+  contributionMarginPaise: bigint;
+  /** Margin percentage in basis points (e.g. 6750 = 67.50%) */
+  contributionMarginBps: number;
+}
+
+export function applyWastageBufferMicro(
+  quantityMicro: bigint,
+  wastageBufferBps: number,
+): bigint {
+  if (quantityMicro < 0n || wastageBufferBps < 0) {
+    throw new Error("Quantity and wastage buffer cannot be negative");
+  }
+  if (wastageBufferBps === 0) return quantityMicro;
+  const bps = BigInt(Math.round(wastageBufferBps));
+  return (quantityMicro * (10000n + bps) + 5000n) / 10000n;
+}
+
+export function calculateRecipeCost(params: {
+  ingredients: RecipeIngredientCostInput[];
+  yieldServings: number;
+  laborCostPaise: bigint;
+  sellingPricePaise: bigint;
+}): RecipeCostResult {
+  const yieldBig = BigInt(Math.max(1, Math.round(params.yieldServings)));
+  let batchIngredientPaise = 0n;
+  let batchPackagingPaise = 0n;
+
+  for (const line of params.ingredients) {
+    const effectiveMicro = applyWastageBufferMicro(
+      line.quantityMicro,
+      line.wastageBufferBps,
+    );
+    const lineCost = computeStockLineValuePaise(
+      effectiveMicro,
+      line.unitCostPaisePerBase,
+    );
+    if (line.isPackaging) {
+      batchPackagingPaise += lineCost;
+    } else {
+      batchIngredientPaise += lineCost;
+    }
+  }
+
+  const ingredientCostPaise = (batchIngredientPaise + yieldBig / 2n) / yieldBig;
+  const packagingCostPaise = (batchPackagingPaise + yieldBig / 2n) / yieldBig;
+  const laborCostPaise = params.laborCostPaise;
+  const totalRecipeCostPaise =
+    ingredientCostPaise + packagingCostPaise + laborCostPaise;
+  const contributionMarginPaise = params.sellingPricePaise - totalRecipeCostPaise;
+
+  let foodCostBps = 0;
+  let contributionMarginBps = 0;
+  if (params.sellingPricePaise > 0n) {
+    foodCostBps = Number(
+      (totalRecipeCostPaise * 10000n + params.sellingPricePaise / 2n) /
+        params.sellingPricePaise,
+    );
+    contributionMarginBps = Number(
+      (contributionMarginPaise * 10000n + params.sellingPricePaise / 2n) /
+        params.sellingPricePaise,
+    );
+  }
+
+  return {
+    ingredientCostPaise,
+    packagingCostPaise,
+    laborCostPaise,
+    totalRecipeCostPaise,
+    sellingPricePaise: params.sellingPricePaise,
+    foodCostBps,
+    contributionMarginPaise,
+    contributionMarginBps,
+  };
+}
+
+export type MenuEngineeringQuadrant = "STAR" | "PLOWHORSE" | "PUZZLE" | "DOG";
+
+export function classifyMenuEngineering(params: {
+  unitsSold: number;
+  avgUnitsSold: number;
+  contributionMarginPaise: bigint;
+  avgContributionMarginPaise: bigint;
+}): MenuEngineeringQuadrant {
+  const highPop = params.unitsSold >= params.avgUnitsSold;
+  const highMargin =
+    params.contributionMarginPaise >= params.avgContributionMarginPaise;
+  if (highPop && highMargin) return "STAR";
+  if (highPop && !highMargin) return "PLOWHORSE";
+  if (!highPop && highMargin) return "PUZZLE";
+  return "DOG";
+}
+
+/**
+ * Explainable Smart Reorder Intelligence:
+ * Computes recommended purchase quantity in micro-base units using transparent inputs.
+ * Estimates are operational suggestions, never guaranteed demand predictions.
+ */
+export function calculateSmartReorderMicro(params: {
+  onHandMicro: bigint;
+  pendingPoMicro: bigint;
+  minStockMicro: bigint;
+  maxStockMicro: bigint;
+  dailyConsumptionMicro: bigint;
+  dailyWastageMicro: bigint;
+  leadTimeDays: number;
+  safetyDays?: number;
+}): {
+  recommendedMicro: bigint;
+  projectedLeadTimeDemandMicro: bigint;
+  effectiveAvailableMicro: bigint;
+  targetStockMicro: bigint;
+} {
+  const lead = BigInt(Math.max(1, Math.round(params.leadTimeDays)));
+  const safety = BigInt(Math.max(1, Math.round(params.safetyDays ?? 2)));
+  const dailyNeed = params.dailyConsumptionMicro + params.dailyWastageMicro;
+  const projectedLeadTimeDemandMicro = dailyNeed * lead;
+  const demandTarget = dailyNeed * (lead + safety);
+  const parTarget =
+    params.maxStockMicro > params.minStockMicro
+      ? params.maxStockMicro
+      : params.minStockMicro * 2n;
+  const targetStockMicro = demandTarget > parTarget ? demandTarget : parTarget;
+  const effectiveAvailableMicro = params.onHandMicro + params.pendingPoMicro;
+  const deficit = targetStockMicro - effectiveAvailableMicro;
+  const needsReorder =
+    effectiveAvailableMicro <= params.minStockMicro ||
+    effectiveAvailableMicro < projectedLeadTimeDemandMicro;
+
+  return {
+    recommendedMicro: needsReorder && deficit > 0n ? deficit : 0n,
+    projectedLeadTimeDemandMicro,
+    effectiveAvailableMicro,
+    targetStockMicro,
+  };
+}

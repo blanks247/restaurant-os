@@ -88,10 +88,13 @@ model Tenant {
   users         User[]
   roles         Role[]
   auditLogs     AuditLog[]
-  taxGroups     TaxGroup[]
-  categories    Category[]
-  products      Product[]
-  addonGroups   AddonGroup[]
+  taxGroups      TaxGroup[]
+  categories     Category[]
+  products       Product[]
+  addonGroups    AddonGroup[]
+  inventoryItems InventoryItem[]
+  recipes        Recipe[]
+  suppliers      Supplier[]
 
   @@map("tenants")
 }
@@ -141,10 +144,11 @@ model Restaurant {
   legalName    String       @map("legal_name")
   brandName    String       @map("brand_name")
   businessType BusinessType @default(CAFE) @map("business_type")
-  gstin        String?
-  fssaiNumber  String?      @map("fssai_number")
-  logoUrl      String?      @map("logo_url")
-  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  gstin              String?
+  fssaiNumber        String?      @map("fssai_number")
+  logoUrl            String?      @map("logo_url")
+  allowNegativeStock Boolean      @default(false) @map("allow_negative_stock")
+  createdAt          DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt    DateTime?    @map("deleted_at") @db.Timestamptz(6)
 
@@ -180,9 +184,21 @@ model Outlet {
   terminals       Terminal[]
   invoiceSeqs     OutletInvoiceSequence[]
   productOverrides OutletProductOverride[]
-  registerShifts  RegisterShift[]
-  orders          Order[]
-  bills           Bill[]
+  registerShifts   RegisterShift[]
+  orders           Order[]
+  bills            Bill[]
+  stockBalances    OutletStockBalance[]
+  inventoryBatches InventoryBatch[]
+  stockMovements   StockMovement[]
+  wastageLogs      WastageLog[]
+  stockCounts      StockCount[]
+  transfersOut     StockTransfer[]         @relation("TransferFromOutlet")
+  transfersIn      StockTransfer[]         @relation("TransferToOutlet")
+  purchaseOrders   PurchaseOrder[]
+  grns             GoodsReceivedNote[]
+  supplierInvoices SupplierInvoice[]
+  supplierPayments SupplierPayment[]
+  purchaseReturns  PurchaseReturn[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -529,6 +545,7 @@ model Product {
   variants        ProductVariant[]
   addonGroups     ProductAddonGroup[]
   outletOverrides OutletProductOverride[]
+  recipes         Recipe[]
 
   @@unique([tenantId, id])
   @@index([tenantId, categoryId, isActive])
@@ -548,7 +565,8 @@ model ProductVariant {
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   deletedAt  DateTime? @map("deleted_at") @db.Timestamptz(6)
 
-  product Product @relation(fields: [tenantId, productId], references: [tenantId, id], onDelete: Cascade)
+  product Product  @relation(fields: [tenantId, productId], references: [tenantId, id], onDelete: Cascade)
+  recipes Recipe[]
 
   @@unique([tenantId, id])
   @@index([tenantId, productId])
@@ -858,4 +876,724 @@ model Refund {
 
   @@index([tenantId, outletId, createdAt(sort: Desc)])
   @@map("refunds")
+}
+
+// ============================================================================
+// 5. PHASE 6.1: INVENTORY, PACKAGING, UNITS, BATCHES, WASTAGE, COUNTS & TRANSFERS
+// ============================================================================
+
+enum InventoryItemType {
+  RAW_MATERIAL
+  PACKAGING
+  SEMI_FINISHED
+}
+
+enum BaseUnit {
+  GRAM
+  MILLILITER
+  PIECE
+}
+
+enum InventoryBatchStatus {
+  ACTIVE
+  EXPIRED
+  DEPLETED
+}
+
+enum StockMovementType {
+  OPENING
+  PURCHASE_GRN
+  PURCHASE_RETURN
+  RECIPE_SALE_DEDUCTION
+  RECIPE_VOID_REVERSAL
+  WASTAGE
+  MANUAL_ADJUSTMENT
+  PHYSICAL_COUNT_ADJ
+  TRANSFER_OUT
+  TRANSFER_IN
+  TRANSFER_CANCEL_REVERSAL
+}
+
+enum WastageReason {
+  EXPIRED
+  SPOILED
+  BURNT
+  DROPPED
+  PREP_LOSS
+  OTHER
+}
+
+enum StockCountStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  CANCELLED
+}
+
+enum StockTransferStatus {
+  DRAFT
+  DISPATCHED
+  RECEIVED
+  CANCELLED
+}
+
+model InventoryItem {
+  id                   String            @id @default(uuid()) @db.Uuid
+  tenantId             String            @map("tenant_id") @db.Uuid
+  sku                  String
+  nameI18n             Json              @map("name_i18n")
+  categoryName         String            @default("General") @map("category_name")
+  itemType             InventoryItemType @default(RAW_MATERIAL) @map("item_type")
+  baseUnit             BaseUnit          @default(GRAM) @map("base_unit")
+  purchaseUnit         String            @default("KG") @map("purchase_unit")
+  purchaseToBaseFactor BigInt            @default(1000) @map("purchase_to_base_factor")
+  minStockMicro        BigInt            @default(0) @map("min_stock_micro")
+  maxStockMicro        BigInt            @default(0) @map("max_stock_micro")
+  trackBatches         Boolean           @default(false) @map("track_batches")
+  isActive             Boolean           @default(true) @map("is_active")
+  createdAt            DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant          Tenant                    @relation(fields: [tenantId], references: [id])
+  unitConversions InventoryUnitConversion[]
+  balances        OutletStockBalance[]
+  batches         InventoryBatch[]
+  movements       StockMovement[]
+  wastageLogs     WastageLog[]
+  countItems            StockCountItem[]
+  transferItems         StockTransferItem[]
+  recipeIngredients     RecipeIngredient[]
+  supplierItems         SupplierItem[]
+  supplierPriceHistory  SupplierPriceHistory[]
+  poItems               PurchaseOrderItem[]
+  grnItems              GrnItem[]
+  purchaseReturnItems   PurchaseReturnItem[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, sku])
+  @@index([tenantId, itemType, isActive])
+  @@map("inventory_items")
+}
+
+model InventoryUnitConversion {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  itemId       String   @map("item_id") @db.Uuid
+  unitName     String   @map("unit_name")
+  toBaseFactor BigInt   @map("to_base_factor")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  item InventoryItem @relation(fields: [tenantId, itemId], references: [tenantId, id])
+
+  @@unique([tenantId, itemId, unitName])
+  @@index([tenantId, itemId])
+  @@map("inventory_unit_conversions")
+}
+
+model OutletStockBalance {
+  id                   String    @id @default(uuid()) @db.Uuid
+  tenantId             String    @map("tenant_id") @db.Uuid
+  outletId             String    @map("outlet_id") @db.Uuid
+  itemId               String    @map("item_id") @db.Uuid
+  onHandMicro          BigInt    @default(0) @map("on_hand_micro")
+  inTransitOutMicro    BigInt    @default(0) @map("in_transit_out_micro")
+  openingStockMicro    BigInt    @default(0) @map("opening_stock_micro")
+  weightedAvgCostPaise BigInt    @default(0) @map("weighted_avg_cost_paise")
+  totalValuePaise      BigInt    @default(0) @map("total_value_paise")
+  lastCountedAt        DateTime? @map("last_counted_at") @db.Timestamptz(6)
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  outlet Outlet        @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  item   InventoryItem @relation(fields: [tenantId, itemId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, outletId, itemId])
+  @@index([tenantId, outletId])
+  @@map("outlet_stock_balances")
+}
+
+model InventoryBatch {
+  id             String               @id @default(uuid()) @db.Uuid
+  tenantId       String               @map("tenant_id") @db.Uuid
+  outletId       String               @map("outlet_id") @db.Uuid
+  itemId         String               @map("item_id") @db.Uuid
+  batchNumber    String               @map("batch_number")
+  manufacturedAt DateTime?            @map("manufactured_at") @db.Timestamptz(6)
+  expiresAt      DateTime?            @map("expires_at") @db.Timestamptz(6)
+  initialMicro   BigInt               @map("initial_micro")
+  remainingMicro BigInt               @map("remaining_micro")
+  unitCostPaise  BigInt               @map("unit_cost_paise")
+  status         InventoryBatchStatus @default(ACTIVE)
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  outlet      Outlet          @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  item        InventoryItem   @relation(fields: [tenantId, itemId], references: [tenantId, id])
+  movements   StockMovement[]
+  wastageLogs WastageLog[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, outletId, itemId, batchNumber])
+  @@index([tenantId, outletId, itemId, status, expiresAt])
+  @@map("inventory_batches")
+}
+
+model StockMovement {
+  id                String            @id @default(uuid()) @db.Uuid
+  tenantId          String            @map("tenant_id") @db.Uuid
+  outletId          String            @map("outlet_id") @db.Uuid
+  itemId            String            @map("item_id") @db.Uuid
+  batchId           String?           @map("batch_id") @db.Uuid
+  movementType      StockMovementType @map("movement_type")
+  deltaMicro        BigInt            @map("delta_micro")
+  balanceAfterMicro BigInt            @map("balance_after_micro")
+  unitCostPaise     BigInt            @map("unit_cost_paise")
+  totalCostPaise    BigInt            @map("total_cost_paise")
+  referenceType     String?           @map("reference_type")
+  referenceId       String?           @map("reference_id")
+  reasonCode        String?           @map("reason_code")
+  notes             String?
+  idempotencyKey    String?           @map("idempotency_key")
+  actorUserId       String            @map("actor_user_id") @db.Uuid
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  outlet Outlet          @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  item   InventoryItem   @relation(fields: [tenantId, itemId], references: [tenantId, id])
+  batch  InventoryBatch? @relation(fields: [tenantId, batchId], references: [tenantId, id])
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, outletId, itemId, createdAt(sort: Desc)])
+  @@index([tenantId, outletId, createdAt(sort: Desc)])
+  @@map("stock_movements")
+}
+
+model WastageLog {
+  id            String        @id @default(uuid()) @db.Uuid
+  tenantId      String        @map("tenant_id") @db.Uuid
+  outletId      String        @map("outlet_id") @db.Uuid
+  itemId        String        @map("item_id") @db.Uuid
+  batchId       String?       @map("batch_id") @db.Uuid
+  quantityMicro BigInt        @map("quantity_micro")
+  costPaise     BigInt        @map("cost_paise")
+  reason        WastageReason
+  notes         String?
+  loggedBy      String        @map("logged_by") @db.Uuid
+  approvedBy    String?       @map("approved_by") @db.Uuid
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  outlet Outlet          @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  item   InventoryItem   @relation(fields: [tenantId, itemId], references: [tenantId, id])
+  batch  InventoryBatch? @relation(fields: [tenantId, batchId], references: [tenantId, id])
+
+  @@index([tenantId, outletId, createdAt(sort: Desc)])
+  @@map("wastage_logs")
+}
+
+model StockCount {
+  id          String           @id @default(uuid()) @db.Uuid
+  tenantId    String           @map("tenant_id") @db.Uuid
+  outletId    String           @map("outlet_id") @db.Uuid
+  countNumber String           @map("count_number")
+  status      StockCountStatus @default(DRAFT)
+  notes       String?
+  createdBy   String           @map("created_by") @db.Uuid
+  approvedBy  String?          @map("approved_by") @db.Uuid
+  approvedAt  DateTime?        @map("approved_at") @db.Timestamptz(6)
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  outlet Outlet           @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  items  StockCountItem[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, outletId, countNumber])
+  @@index([tenantId, outletId, status])
+  @@map("stock_counts")
+}
+
+model StockCountItem {
+  id                String   @id @default(uuid()) @db.Uuid
+  tenantId          String   @map("tenant_id") @db.Uuid
+  countId           String   @map("count_id") @db.Uuid
+  itemId            String   @map("item_id") @db.Uuid
+  theoreticalMicro  BigInt   @map("theoretical_micro")
+  countedMicro      BigInt   @map("counted_micro")
+  varianceMicro     BigInt   @map("variance_micro")
+  varianceCostPaise BigInt   @map("variance_cost_paise")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  count StockCount    @relation(fields: [tenantId, countId], references: [tenantId, id])
+  item  InventoryItem @relation(fields: [tenantId, itemId], references: [tenantId, id])
+
+  @@unique([tenantId, countId, itemId])
+  @@index([tenantId, countId])
+  @@map("stock_count_items")
+}
+
+model StockTransfer {
+  id                     String              @id @default(uuid()) @db.Uuid
+  tenantId               String              @map("tenant_id") @db.Uuid
+  transferNumber         String              @map("transfer_number")
+  fromOutletId           String              @map("from_outlet_id") @db.Uuid
+  toOutletId             String              @map("to_outlet_id") @db.Uuid
+  status                 StockTransferStatus @default(DRAFT)
+  notes                  String?
+  dispatchIdempotencyKey String?             @map("dispatch_idempotency_key")
+  receiveIdempotencyKey  String?             @map("receive_idempotency_key")
+  cancelIdempotencyKey   String?             @map("cancel_idempotency_key")
+  createdBy              String              @map("created_by") @db.Uuid
+  dispatchedBy           String?             @map("dispatched_by") @db.Uuid
+  dispatchedAt           DateTime?           @map("dispatched_at") @db.Timestamptz(6)
+  receivedBy             String?             @map("received_by") @db.Uuid
+  receivedAt             DateTime?           @map("received_at") @db.Timestamptz(6)
+  cancelledBy            String?             @map("cancelled_by") @db.Uuid
+  cancelledAt            DateTime?           @map("cancelled_at") @db.Timestamptz(6)
+  cancelReason           String?             @map("cancel_reason")
+  createdAt              DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  fromOutlet Outlet              @relation("TransferFromOutlet", fields: [tenantId, fromOutletId], references: [tenantId, id])
+  toOutlet   Outlet              @relation("TransferToOutlet", fields: [tenantId, toOutletId], references: [tenantId, id])
+  items      StockTransferItem[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, transferNumber])
+  @@unique([tenantId, dispatchIdempotencyKey])
+  @@unique([tenantId, receiveIdempotencyKey])
+  @@unique([tenantId, cancelIdempotencyKey])
+  @@index([tenantId, fromOutletId, status])
+  @@index([tenantId, toOutletId, status])
+  @@map("stock_transfers")
+}
+
+model StockTransferItem {
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  transferId    String   @map("transfer_id") @db.Uuid
+  itemId        String   @map("item_id") @db.Uuid
+  quantityMicro BigInt   @map("quantity_micro")
+  unitCostPaise BigInt   @default(0) @map("unit_cost_paise")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  transfer StockTransfer @relation(fields: [tenantId, transferId], references: [tenantId, id])
+  item     InventoryItem @relation(fields: [tenantId, itemId], references: [tenantId, id])
+
+  @@unique([tenantId, transferId, itemId])
+  @@index([tenantId, transferId])
+  @@map("stock_transfer_items")
+}
+
+// ============================================================================
+// 6. PHASE 6.2 + 6.3: RECIPES, FOOD COSTING, SUPPLIERS & PROCUREMENT
+// ============================================================================
+
+enum PackagingScope {
+  NONE
+  DINE_IN_ONLY
+  TAKEAWAY_DELIVERY_PICKUP
+  ALL_ORDERS
+}
+
+enum CostSnapshotTrigger {
+  RECIPE_SAVED
+  GRN_PRICE_CHANGE
+  MANUAL_RECALC
+}
+
+enum PurchaseOrderStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELLED
+}
+
+enum SupplierInvoiceStatus {
+  UNPAID
+  PARTIAL
+  PAID
+}
+
+enum SupplierPaymentMethod {
+  CASH
+  UPI
+  BANK_TRANSFER
+  CHEQUE
+}
+
+model Recipe {
+  id                    String   @id @default(uuid()) @db.Uuid
+  tenantId              String   @map("tenant_id") @db.Uuid
+  productId             String   @map("product_id") @db.Uuid
+  variantId             String?  @map("variant_id") @db.Uuid
+  nameI18n              Json     @map("name_i18n")
+  yieldServings         Int      @default(1) @map("yield_servings")
+  servingSizeLabel      String   @default("1 Portion") @map("serving_size_label")
+  laborCostPaise        BigInt   @default(0) @map("labor_cost_paise")
+  maxFoodCostBps        Int      @default(3500) @map("max_food_cost_bps")
+  prepInstructionsI18n  Json     @default("{}") @map("prep_instructions_i18n")
+  activeVersionId       String?  @map("active_version_id") @db.Uuid
+  isActive              Boolean  @default(true) @map("is_active")
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant        Tenant               @relation(fields: [tenantId], references: [id])
+  product       Product              @relation(fields: [tenantId, productId], references: [tenantId, id])
+  variant       ProductVariant?      @relation(fields: [tenantId, variantId], references: [tenantId, id])
+  versions      RecipeVersion[]
+  substitutions RecipeSubstitution[]
+  costSnapshots RecipeCostSnapshot[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, productId, variantId])
+  @@map("recipes")
+}
+
+model RecipeVersion {
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  recipeId      String   @map("recipe_id") @db.Uuid
+  versionNumber Int      @map("version_number")
+  effectiveFrom DateTime @default(now()) @map("effective_from") @db.Timestamptz(6)
+  notes         String?
+  createdBy     String   @map("created_by") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  recipe      Recipe             @relation(fields: [tenantId, recipeId], references: [tenantId, id])
+  ingredients RecipeIngredient[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, recipeId, versionNumber])
+  @@index([tenantId, recipeId, effectiveFrom(sort: Desc)])
+  @@map("recipe_versions")
+}
+
+model RecipeIngredient {
+  id               String         @id @default(uuid()) @db.Uuid
+  tenantId         String         @map("tenant_id") @db.Uuid
+  versionId        String         @map("version_id") @db.Uuid
+  itemId           String         @map("item_id") @db.Uuid
+  quantityMicro    BigInt         @map("quantity_micro")
+  wastageBufferBps Int            @default(0) @map("wastage_buffer_bps")
+  packagingScope   PackagingScope @default(NONE) @map("packaging_scope")
+  isOptional       Boolean        @default(false) @map("is_optional")
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  version RecipeVersion @relation(fields: [tenantId, versionId], references: [tenantId, id])
+  item    InventoryItem @relation(fields: [tenantId, itemId], references: [tenantId, id])
+
+  @@unique([tenantId, versionId, itemId, packagingScope])
+  @@index([tenantId, versionId])
+  @@index([tenantId, itemId])
+  @@map("recipe_ingredients")
+}
+
+model RecipeSubstitution {
+  id                 String   @id @default(uuid()) @db.Uuid
+  tenantId           String   @map("tenant_id") @db.Uuid
+  recipeId           String   @map("recipe_id") @db.Uuid
+  originalItemId     String   @map("original_item_id") @db.Uuid
+  substituteItemId   String   @map("substitute_item_id") @db.Uuid
+  conversionRatioBps Int      @default(10000) @map("conversion_ratio_bps")
+  reason             String
+  approvedBy         String   @map("approved_by") @db.Uuid
+  approvedAt         DateTime @default(now()) @map("approved_at") @db.Timestamptz(6)
+
+  recipe Recipe @relation(fields: [tenantId, recipeId], references: [tenantId, id])
+
+  @@index([tenantId, recipeId])
+  @@map("recipe_substitutions")
+}
+
+model RecipeCostSnapshot {
+  id                      String              @id @default(uuid()) @db.Uuid
+  tenantId                String              @map("tenant_id") @db.Uuid
+  outletId                String?             @map("outlet_id") @db.Uuid
+  recipeId                String              @map("recipe_id") @db.Uuid
+  versionId               String              @map("version_id") @db.Uuid
+  ingredientCostPaise     BigInt              @map("ingredient_cost_paise")
+  packagingCostPaise      BigInt              @map("packaging_cost_paise")
+  laborCostPaise          BigInt              @map("labor_cost_paise")
+  totalCostPaise          BigInt              @map("total_cost_paise")
+  sellingPricePaise       BigInt              @map("selling_price_paise")
+  foodCostBps             Int                 @map("food_cost_bps")
+  contributionMarginPaise BigInt              @map("contribution_margin_paise")
+  triggerReason           CostSnapshotTrigger @default(RECIPE_SAVED) @map("trigger_reason")
+  createdAt               DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  recipe Recipe @relation(fields: [tenantId, recipeId], references: [tenantId, id])
+
+  @@index([tenantId, recipeId, createdAt(sort: Desc)])
+  @@map("recipe_cost_snapshots")
+}
+
+model Supplier {
+  id               String   @id @default(uuid()) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  code             String
+  name             String
+  contactName      String?  @map("contact_name")
+  phone            String?
+  email            String?
+  gstin            String?
+  billingAddress   String?  @map("billing_address")
+  paymentTermsDays Int      @default(15) @map("payment_terms_days")
+  leadTimeDays     Int      @default(2) @map("lead_time_days")
+  ratingTenths     Int      @default(50) @map("rating_tenths")
+  isActive         Boolean  @default(true) @map("is_active")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant          Tenant                 @relation(fields: [tenantId], references: [id])
+  items           SupplierItem[]
+  priceHistory    SupplierPriceHistory[]
+  purchaseOrders  PurchaseOrder[]
+  grns            GoodsReceivedNote[]
+  invoices        SupplierInvoice[]
+  payments        SupplierPayment[]
+  purchaseReturns PurchaseReturn[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@index([tenantId, isActive])
+  @@map("suppliers")
+}
+
+model SupplierItem {
+  id                String   @id @default(uuid()) @db.Uuid
+  tenantId          String   @map("tenant_id") @db.Uuid
+  supplierId        String   @map("supplier_id") @db.Uuid
+  itemId            String   @map("item_id") @db.Uuid
+  supplierSku       String?  @map("supplier_sku")
+  lastUnitCostPaise BigInt   @default(0) @map("last_unit_cost_paise")
+  isPreferred       Boolean  @default(false) @map("is_preferred")
+  minOrderMicro     BigInt   @default(0) @map("min_order_micro")
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  supplier Supplier      @relation(fields: [tenantId, supplierId], references: [tenantId, id])
+  item     InventoryItem @relation(fields: [tenantId, itemId], references: [tenantId, id])
+
+  @@unique([tenantId, supplierId, itemId])
+  @@index([tenantId, itemId])
+  @@map("supplier_items")
+}
+
+model SupplierPriceHistory {
+  id                    String   @id @default(uuid()) @db.Uuid
+  tenantId              String   @map("tenant_id") @db.Uuid
+  supplierId            String   @map("supplier_id") @db.Uuid
+  itemId                String   @map("item_id") @db.Uuid
+  previousUnitCostPaise BigInt   @map("previous_unit_cost_paise")
+  newUnitCostPaise      BigInt   @map("new_unit_cost_paise")
+  sourceGrnId           String?  @map("source_grn_id") @db.Uuid
+  recordedBy            String   @map("recorded_by") @db.Uuid
+  effectiveAt           DateTime @default(now()) @map("effective_at") @db.Timestamptz(6)
+
+  supplier Supplier      @relation(fields: [tenantId, supplierId], references: [tenantId, id])
+  item     InventoryItem @relation(fields: [tenantId, itemId], references: [tenantId, id])
+
+  @@index([tenantId, itemId, effectiveAt(sort: Desc)])
+  @@index([tenantId, supplierId, effectiveAt(sort: Desc)])
+  @@map("supplier_price_history")
+}
+
+model PurchaseOrder {
+  id                 String              @id @default(uuid()) @db.Uuid
+  tenantId           String              @map("tenant_id") @db.Uuid
+  outletId           String              @map("outlet_id") @db.Uuid
+  supplierId         String              @map("supplier_id") @db.Uuid
+  poNumber           String              @map("po_number")
+  financialYear      String              @map("financial_year")
+  status             PurchaseOrderStatus @default(DRAFT)
+  expectedDeliveryAt DateTime?           @map("expected_delivery_at") @db.Timestamptz(6)
+  subtotalPaise      BigInt              @default(0) @map("subtotal_paise")
+  taxTotalPaise      BigInt              @default(0) @map("tax_total_paise")
+  grandTotalPaise    BigInt              @default(0) @map("grand_total_paise")
+  notes              String?
+  createdBy          String              @map("created_by") @db.Uuid
+  approvedBy         String?             @map("approved_by") @db.Uuid
+  approvedAt         DateTime?           @map("approved_at") @db.Timestamptz(6)
+  cancelledBy        String?             @map("cancelled_by") @db.Uuid
+  cancelReason       String?             @map("cancel_reason")
+  createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  outlet   Outlet              @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  supplier Supplier            @relation(fields: [tenantId, supplierId], references: [tenantId, id])
+  items    PurchaseOrderItem[]
+  grns     GoodsReceivedNote[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, outletId, poNumber])
+  @@index([tenantId, outletId, status])
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderItem {
+  id              String @id @default(uuid()) @db.Uuid
+  tenantId        String @map("tenant_id") @db.Uuid
+  purchaseOrderId String @map("purchase_order_id") @db.Uuid
+  itemId          String @map("item_id") @db.Uuid
+  orderedMicro    BigInt @map("ordered_micro")
+  receivedMicro   BigInt @default(0) @map("received_micro")
+  rejectedMicro   BigInt @default(0) @map("rejected_micro")
+  unitCostPaise   BigInt @map("unit_cost_paise")
+  taxRateBps      Int    @default(0) @map("tax_rate_bps")
+  taxPaise        BigInt @default(0) @map("tax_paise")
+  lineTotalPaise  BigInt @default(0) @map("line_total_paise")
+
+  purchaseOrder PurchaseOrder @relation(fields: [tenantId, purchaseOrderId], references: [tenantId, id])
+  item          InventoryItem @relation(fields: [tenantId, itemId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, purchaseOrderId])
+  @@map("purchase_order_items")
+}
+
+model GoodsReceivedNote {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  outletId        String   @map("outlet_id") @db.Uuid
+  supplierId      String   @map("supplier_id") @db.Uuid
+  purchaseOrderId String?  @map("purchase_order_id") @db.Uuid
+  grnNumber       String   @map("grn_number")
+  idempotencyKey  String   @map("idempotency_key")
+  subtotalPaise   BigInt   @default(0) @map("subtotal_paise")
+  taxTotalPaise   BigInt   @default(0) @map("tax_total_paise")
+  grandTotalPaise BigInt   @default(0) @map("grand_total_paise")
+  notes           String?
+  receivedBy      String   @map("received_by") @db.Uuid
+  receivedAt      DateTime @default(now()) @map("received_at") @db.Timestamptz(6)
+
+  outlet        Outlet            @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  supplier      Supplier          @relation(fields: [tenantId, supplierId], references: [tenantId, id])
+  purchaseOrder PurchaseOrder?    @relation(fields: [tenantId, purchaseOrderId], references: [tenantId, id])
+  items         GrnItem[]
+  invoices      SupplierInvoice[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, idempotencyKey])
+  @@unique([tenantId, outletId, grnNumber])
+  @@index([tenantId, outletId, receivedAt(sort: Desc)])
+  @@map("goods_received_notes")
+}
+
+model GrnItem {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  grnId          String    @map("grn_id") @db.Uuid
+  poItemId       String?   @map("po_item_id") @db.Uuid
+  itemId         String    @map("item_id") @db.Uuid
+  receivedMicro  BigInt    @map("received_micro")
+  rejectedMicro  BigInt    @default(0) @map("rejected_micro")
+  unitCostPaise  BigInt    @map("unit_cost_paise")
+  taxRateBps     Int       @default(0) @map("tax_rate_bps")
+  taxPaise       BigInt    @default(0) @map("tax_paise")
+  lineTotalPaise BigInt    @default(0) @map("line_total_paise")
+  batchNumber    String?   @map("batch_number")
+  expiresAt      DateTime? @map("expires_at") @db.Timestamptz(6)
+  batchId        String?   @map("batch_id") @db.Uuid
+
+  grn  GoodsReceivedNote @relation(fields: [tenantId, grnId], references: [tenantId, id])
+  item InventoryItem     @relation(fields: [tenantId, itemId], references: [tenantId, id])
+
+  @@index([tenantId, grnId])
+  @@map("grn_items")
+}
+
+model SupplierInvoice {
+  id                   String                @id @default(uuid()) @db.Uuid
+  tenantId             String                @map("tenant_id") @db.Uuid
+  outletId             String                @map("outlet_id") @db.Uuid
+  supplierId           String                @map("supplier_id") @db.Uuid
+  grnId                String?               @map("grn_id") @db.Uuid
+  invoiceNumber        String                @map("invoice_number")
+  invoiceDate          DateTime              @map("invoice_date") @db.Timestamptz(6)
+  dueDate              DateTime              @map("due_date") @db.Timestamptz(6)
+  subtotalPaise        BigInt                @map("subtotal_paise")
+  taxTotalPaise        BigInt                @map("tax_total_paise")
+  debitAdjustmentPaise BigInt                @default(0) @map("debit_adjustment_paise")
+  totalPaise           BigInt                @map("total_paise")
+  paidPaise            BigInt                @default(0) @map("paid_paise")
+  status               SupplierInvoiceStatus @default(UNPAID)
+  createdBy            String                @map("created_by") @db.Uuid
+  createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  outlet          Outlet             @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  supplier        Supplier           @relation(fields: [tenantId, supplierId], references: [tenantId, id])
+  grn             GoodsReceivedNote? @relation(fields: [tenantId, grnId], references: [tenantId, id])
+  payments        SupplierPayment[]
+  purchaseReturns PurchaseReturn[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, supplierId, invoiceNumber])
+  @@index([tenantId, outletId, status, dueDate])
+  @@map("supplier_invoices")
+}
+
+model SupplierPayment {
+  id              String                @id @default(uuid()) @db.Uuid
+  tenantId        String                @map("tenant_id") @db.Uuid
+  outletId        String                @map("outlet_id") @db.Uuid
+  supplierId      String                @map("supplier_id") @db.Uuid
+  invoiceId       String                @map("invoice_id") @db.Uuid
+  amountPaise     BigInt                @map("amount_paise")
+  method          SupplierPaymentMethod
+  referenceNumber String?               @map("reference_number")
+  idempotencyKey  String                @map("idempotency_key")
+  notes           String?
+  paidBy          String                @map("paid_by") @db.Uuid
+  paidAt          DateTime              @default(now()) @map("paid_at") @db.Timestamptz(6)
+
+  outlet   Outlet          @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  supplier Supplier        @relation(fields: [tenantId, supplierId], references: [tenantId, id])
+  invoice  SupplierInvoice @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, supplierId, paidAt(sort: Desc)])
+  @@map("supplier_payments")
+}
+
+model PurchaseReturn {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  outletId        String   @map("outlet_id") @db.Uuid
+  supplierId      String   @map("supplier_id") @db.Uuid
+  grnId           String?  @map("grn_id") @db.Uuid
+  invoiceId       String?  @map("invoice_id") @db.Uuid
+  returnNumber    String   @map("return_number")
+  idempotencyKey  String   @map("idempotency_key")
+  totalDebitPaise BigInt   @default(0) @map("total_debit_paise")
+  reason          String
+  createdBy       String   @map("created_by") @db.Uuid
+  approvedBy      String   @map("approved_by") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  outlet   Outlet               @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  supplier Supplier             @relation(fields: [tenantId, supplierId], references: [tenantId, id])
+  invoice  SupplierInvoice?     @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+  items    PurchaseReturnItem[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, outletId, createdAt(sort: Desc)])
+  @@map("purchase_returns")
+}
+
+model PurchaseReturnItem {
+  id            String @id @default(uuid()) @db.Uuid
+  tenantId      String @map("tenant_id") @db.Uuid
+  returnId      String @map("return_id") @db.Uuid
+  itemId        String @map("item_id") @db.Uuid
+  quantityMicro BigInt @map("quantity_micro")
+  unitCostPaise BigInt @map("unit_cost_paise")
+  totalPaise    BigInt @map("total_paise")
+
+  purchaseReturn PurchaseReturn @relation(fields: [tenantId, returnId], references: [tenantId, id])
+  item           InventoryItem  @relation(fields: [tenantId, itemId], references: [tenantId, id])
+
+  @@index([tenantId, returnId])
+  @@map("purchase_return_items")
 }

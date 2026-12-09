@@ -1,5 +1,6 @@
 import {
   IsArray,
+  IsBoolean,
   IsEnum,
   IsIn,
   IsInt,
@@ -162,6 +163,11 @@ export class VoidBillDto {
   @IsOptional()
   @Matches(/^\d{4,6}$/)
   managerOverridePin?: string;
+
+  /** When true, prepared food cannot be returned to usable stock and is logged as wastage instead */
+  @IsOptional()
+  @IsBoolean()
+  foodAlreadyPrepared?: boolean;
 }
 
 export class RefundBillDto {

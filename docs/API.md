@@ -112,3 +112,32 @@ Authenticated via JWT during handshake; server joins socket to authorized `tenan
 | `kot.item_cancelled` | Server → KDS | KOT ID, item ID, quantity cancelled, reason |
 | `menu.availability_changed` | Server → POS/Waiter | Product ID, outlet ID, `isAvailable` boolean |
 | `table.status_changed` | Server → POS/Waiter | Table ID, status (`AVAILABLE`/`OCCUPIED`/`BILLED`), active order ID |
+
+---
+
+## 8. Phase 6.1 Inventory API & BigInt Precision Representation
+
+### Exact Decimal-String Serialization (`BigInt` Safety)
+To prevent IEEE-754 floating-point drift and `Number.MAX_SAFE_INTEGER` precision loss, all inventory quantities and BigInt monetary valuations are stored in PostgreSQL as `BIGINT` and serialized in JSON requests and responses as **exact decimal strings**:
+- **`*Micro` fields** (e.g., `onHandMicro`, `inTransitOutMicro`, `deltaMicro`, `quantityMicro`, `minStockMicro`): Integer **micro-base units**, where **`1 base unit = 1000 micro-units`** (`1 g = "1000"`, `1 kg = "1000000"`, `1 ml = "1000"`, `1 L = "1000000"`, `1 pcs = "1000"`, `0.5 pcs = "500"`).
+- **`*Paise` fields** (e.g., `weightedAvgCostPaise`, `unitCostPaise`, `totalCostPaise`, `totalValuePaise`): Integer **Indian paise** (`₹1.00 = "100"`).
+- Clients must parse these fields with `BigInt(...)` or `@restaurant-os/utils` (`microUnitsToDisplay`, `quantityToMicroUnits`, `parseBigIntStrict`) and never perform raw floating-point accumulation.
+
+### Milestone 6.1 Endpoints (`/api/v1/inventory`)
+- `GET /api/v1/inventory/items?outletId=...&itemType=...` — Items, unit conversions, per-outlet live balances & low-stock flags.
+- `POST /api/v1/inventory/items` / `PATCH /api/v1/inventory/items/:itemId` — Raw material & packaging master CRUD.
+- `POST /api/v1/inventory/items/:itemId/unit-conversions` — Custom per-item unit conversion factors.
+- `PATCH /api/v1/inventory/settings/negative-stock` — Toggle `allowNegativeStock` per restaurant (default `false`).
+- `POST /api/v1/inventory/opening-stock` / `POST /api/v1/inventory/adjustments` — Idempotent stock entries & manager-approved adjustments.
+- `GET /api/v1/inventory/batches` / `POST /api/v1/inventory/batches` — FEFO batch & expiry tracking.
+- `GET /api/v1/inventory/wastage` / `POST /api/v1/inventory/wastage` — Wastage logging with mandatory reason codes and automatic FEFO deduction.
+- `GET /api/v1/inventory/counts` / `POST /api/v1/inventory/counts` / `POST /api/v1/inventory/counts/:countId/approve` — Physical stock count & variance approval.
+- `GET /api/v1/inventory/transfers` / `POST /api/v1/inventory/transfers` / `POST .../dispatch` / `POST .../receive` / `POST .../cancel` — Inter-outlet transfers with in-transit accounting, idempotency, and cancellation reversal.
+- `GET /api/v1/inventory/movements` — Read-only append-only stock ledger (PostgreSQL trigger blocks `UPDATE` and `DELETE`), cursor-paginated (`cursor`, `limit`, `itemId`, `movementType`).
+- `GET /api/v1/inventory/valuation` & `GET /api/v1/inventory/reconcile` — Moving WAC valuation summary & balance-vs-ledger reconciliation.
+
+### Cursor-Based Pagination Contract (Phase 6 Procurement & Ledgers)
+All procurement history endpoints (`GET /api/v1/purchase-orders`, `/grn`, `/supplier-invoices`, `/supplier-payments`, `/purchase-returns`), `GET /api/v1/inventory/movements`, and `GET /api/v1/suppliers/:supplierId/ledger` enforce bounded cursor-based pagination (default `limit=25`, max `limit=100`) with deterministic composite ordering `(timestamp DESC, id DESC)`:
+- **Request Query Params:** `cursor` (opaque ID or `<isoTimestamp>|<uuid>` for unified supplier ledger), `limit` (`1..100`), plus resource filters (`status`, `supplierId`, `method`, `movementType`, `entryType`).
+- **Response Metadata:** `pagination: { limit: number, hasMore: boolean, nextCursor: string | null }`.
+- **Tenant & Outlet Isolation:** Cursors are validated within `withTenantContext()` under PostgreSQL `FORCE ROW LEVEL SECURITY` and outlet scope; supplying a cursor belonging to another tenant or outlet returns an empty page (`[]`, `hasMore: false`).

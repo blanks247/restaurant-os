@@ -21,6 +21,7 @@ import {
   type TaxComponentInput,
 } from "@restaurant-os/utils";
 import { KitchenGateway } from "../kitchen/kitchen.gateway";
+import { RecipesService } from "../recipes/recipes.service";
 import { AuditLogService } from "../security/audit-log.service";
 import { verifySecret } from "../security/password.util";
 import { RateLimiterService } from "../security/rate-limiter.service";
@@ -54,6 +55,7 @@ export class PosBillingService {
     private readonly auditLog: AuditLogService,
     private readonly rateLimiter: RateLimiterService,
     @Optional() private readonly kitchenGateway?: KitchenGateway,
+    @Optional() private readonly recipesService?: RecipesService,
   ) {}
 
   private assertOutletAccess(user: AuthenticatedTenantUser, outletId: string): void {
@@ -514,6 +516,24 @@ export class PosBillingService {
         });
       }
 
+      // Phase 6.2: Automatic idempotent FEFO recipe & packaging deduction inside the same transaction
+      if (this.recipesService) {
+        await this.recipesService.deductForBillInTx(tx, {
+          tenantId: user.tenantId,
+          outletId: order.outletId,
+          billId: bill.id,
+          orderType: order.orderType,
+          items: order.items
+            .filter((i) => i.status === "ACTIVE")
+            .map((i) => ({
+              productId: i.productId,
+              variantId: i.variantId,
+              quantity: i.quantity,
+            })),
+          actorUserId: user.userId,
+        });
+      }
+
       return { bill, idempotentReplay: false };
     });
 
@@ -717,6 +737,18 @@ export class PosBillingService {
         where: { id: bill.orderId },
         data: { status: "CANCELLED" },
       });
+
+      // Phase 6.2: Compensating stock movement (or wastage if food already prepared)
+      if (this.recipesService) {
+        await this.recipesService.reverseForVoidedBillInTx(tx, {
+          tenantId: user.tenantId,
+          outletId: bill.outletId,
+          billId: bill.id,
+          reason: dto.reason.trim(),
+          actorUserId: approverId,
+          foodAlreadyPrepared: dto.foodAlreadyPrepared ?? false,
+        });
+      }
 
       return { updated, approverId };
     });
