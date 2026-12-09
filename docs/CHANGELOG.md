@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Added — Phase 6 Combined Milestone 6.2 + 6.3 (Recipes, POS Auto-Deduction, Food Costing, Suppliers, PO, GRN, Invoices, Payments, Returns & Smart Reorder)
+- Added 16 tenant-scoped tables (`20261209120000_phase6_2_3_recipes_procurement`) covering versioned recipes, wastage buffers, order-type packaging rules (`DINE_IN_ONLY` / `TAKEAWAY_DELIVERY_PICKUP` / `ALL_ORDERS`), substitutions, cost snapshots, suppliers, item mappings, price history, POs, GRNs, supplier invoices, payments, and purchase returns.
+- Added `20261209120001_phase6_2_3_rls_and_immutability` applying `ENABLE` + `FORCE ROW LEVEL SECURITY` to all 16 tables, blocking `UPDATE`/`DELETE` on append-only tables (`goods_received_notes`, `supplier_payments`, `supplier_price_history`, `recipe_cost_snapshots`), and blocking `DELETE` on `supplier_invoices` and `purchase_returns`.
+- Integrated transactional, idempotent automatic FEFO recipe & packaging deduction into `PosBillingService.finalizeBill()`, `PosBillingService.voidBill()` (with `RECIPE_VOID_REVERSAL` or non-returnable prepared-food wastage), and `SyncService.pushBatch()` (preserving paid offline bills and recording `NEGATIVE_STOCK_EXCEPTION` audit logs on shortages).
+- Implemented `RecipesService` & `ProcurementService` with GRN → WAC → `supplier_price_history` → automatic affected-recipe cost snapshot cascade, duplicate invoice prevention, purchase return debit adjustments, partial/full supplier payments, supplier ledger reconciliation, Menu Engineering reports (clearly distinguishing Contribution Margin from Net Business Profit), and explainable Smart Reorder Intelligence.
+- Added full `en-IN`, `hi-IN`, and `te-IN` localization parity and 9 responsive Next.js routes (`/recipes`, `/food-costing`, `/suppliers`, `/purchase-orders`, `/grn`, `/supplier-invoices`, `/supplier-payments`, `/purchase-returns`, `/reorder-suggestions`).
+
 ### Added — Phase 6 Milestone 6.1 (Inventory, Packaging, Units, Batches/FEFO, Wastage, Counts, Transfers & Immutable Ledger)
 - Added 10 tenant-scoped Phase 6.1 inventory tables (`20261209100000_phase6_1_inventory_core`) with composite `(tenant_id, id)` foreign keys, `BigInt` micro-base unit quantities (`1 base unit = 1000 micro-units`), Moving Weighted Average Cost (WAC) valuation, in-transit transfer accounting, and `restaurants.allow_negative_stock` (default `false`).
 - Added `20261209100001_phase6_1_inventory_rls_and_immutability` applying `ENABLE` + `FORCE ROW LEVEL SECURITY` to all 10 tables and installing `trg_prevent_stock_movements_mutation` blocking both `UPDATE` and `DELETE` on `stock_movements` at the PostgreSQL trigger level.

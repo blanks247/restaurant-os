@@ -126,7 +126,7 @@ export class InventoryService {
    * - Performs FEFO batch deduction for batch-tracked items on outflows
    * - Appends immutable row to stock_movements
    */
-  private async applyStockDeltaInTx(
+  async applyStockDeltaInTx(
     tx: Prisma.TransactionClient,
     params: {
       tenantId: string;
@@ -144,6 +144,7 @@ export class InventoryService {
       idempotencyKey?: string;
       actorUserId: string;
       isOpening?: boolean;
+      allowNegativeOverride?: boolean;
     },
   ): Promise<{
     idempotentReplay: boolean;
@@ -153,6 +154,7 @@ export class InventoryService {
     totalCostPaise: bigint;
     wacAfterPaise: bigint;
     primaryBatchId: string | null;
+    negativeStockException: boolean;
   }> {
     if (params.idempotencyKey) {
       const existing = await tx.stockMovement.findFirst({
@@ -177,6 +179,7 @@ export class InventoryService {
           totalCostPaise: existing.totalCostPaise,
           wacAfterPaise: bal?.weightedAvgCostPaise ?? existing.unitCostPaise,
           primaryBatchId: existing.batchId,
+          negativeStockException: existing.balanceAfterMicro < 0n,
         };
       }
     }
@@ -214,7 +217,8 @@ export class InventoryService {
     }
 
     const allowNegative = await this.getAllowNegativeStock(tx, params.tenantId);
-    if (nextOnHand < 0n && !allowNegative) {
+    const negativeStockException = nextOnHand < 0n && !allowNegative;
+    if (negativeStockException && !params.allowNegativeOverride) {
       throw new BadRequestException({
         code: "INSUFFICIENT_STOCK",
         message:
@@ -366,6 +370,7 @@ export class InventoryService {
       totalCostPaise: movementTotalCost,
       wacAfterPaise: nextWac,
       primaryBatchId,
+      negativeStockException,
     };
   }
 

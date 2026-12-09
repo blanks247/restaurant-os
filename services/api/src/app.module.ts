@@ -17,6 +17,10 @@ import { OperationsService } from "./operations/operations.service";
 import { PosBillingService } from "./pos/pos-billing.service";
 import { PosController } from "./pos/pos.controller";
 import { RegisterShiftService } from "./pos/register-shift.service";
+import { ProcurementController } from "./procurement/procurement.controller";
+import { ProcurementService } from "./procurement/procurement.service";
+import { RecipesController } from "./recipes/recipes.controller";
+import { RecipesService } from "./recipes/recipes.service";
 import { SyncController } from "./sync/sync.controller";
 import { SyncService } from "./sync/sync.service";
 import { AuditLogService } from "./security/audit-log.service";
@@ -36,6 +40,8 @@ import { PermissionsGuard, TenantAuthGuard } from "./security/tenant-auth.guard"
     SyncController,
     KitchenController,
     InventoryController,
+    RecipesController,
+    ProcurementController,
   ],
   providers: [
     {
@@ -58,6 +64,8 @@ import { PermissionsGuard, TenantAuthGuard } from "./security/tenant-auth.guard"
     SyncService,
     KitchenService,
     InventoryService,
+    RecipesService,
+    ProcurementService,
   ],
 })
 export class AppModule {}

@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyWastageBufferMicro,
   calculateGst,
+  calculateRecipeCost,
   calculateRoundOffPaise,
   calculateShiftExpectedCashPaise,
+  calculateSmartReorderMicro,
+  classifyMenuEngineering,
   computeStockLineValuePaise,
   computeWeightedAverageCost,
   formatCurrency,
@@ -158,5 +162,51 @@ describe("Financial & GST Calculation Engine", () => {
       nested: [{ costPaise: "45000" }],
       when: "2026-12-09T00:00:00.000Z",
     });
+  });
+
+  it("calculates recipe cost with wastage buffer, packaging, labor, contribution margin & menu engineering", () => {
+    // 150g chicken with 10% trim buffer (= 165g) @ 20 paise/g = 3300 paise (₹33.00)
+    // 1 burger box packaging @ 500 paise/pc = 500 paise (₹5.00)
+    // Labor allocation = 1200 paise (₹12.00) -> Total cost = 5000 paise (₹50.00)
+    // Selling price = 18000 paise (₹180.00) -> Contribution margin = 13000 paise (₹130.00)
+    expect(applyWastageBufferMicro(150_000n, 1000)).toBe(165_000n);
+    const res = calculateRecipeCost({
+      ingredients: [
+        { quantityMicro: 150_000n, wastageBufferBps: 1000, unitCostPaisePerBase: 20n, isPackaging: false },
+        { quantityMicro: 1_000n, wastageBufferBps: 0, unitCostPaisePerBase: 500n, isPackaging: true },
+      ],
+      yieldServings: 1,
+      laborCostPaise: 1200n,
+      sellingPricePaise: 18000n,
+    });
+    expect(res.ingredientCostPaise).toBe(3300n);
+    expect(res.packagingCostPaise).toBe(500n);
+    expect(res.totalRecipeCostPaise).toBe(5000n);
+    expect(res.contributionMarginPaise).toBe(13000n);
+    expect(res.foodCostBps).toBe(2778); // 27.78%
+    expect(
+      classifyMenuEngineering({
+        unitsSold: 120,
+        avgUnitsSold: 80,
+        contributionMarginPaise: 13000n,
+        avgContributionMarginPaise: 10000n,
+      }),
+    ).toBe("STAR");
+  });
+
+  it("computes explainable smart reorder recommendations accounting for pending POs and lead time", () => {
+    const rec = calculateSmartReorderMicro({
+      onHandMicro: 1_500_000n, // 1.5 kg
+      pendingPoMicro: 500_000n, // 0.5 kg pending -> 2.0 kg effective
+      minStockMicro: 2_000_000n, // 2 kg min -> triggers reorder
+      maxStockMicro: 10_000_000n, // 10 kg max
+      dailyConsumptionMicro: 2_000_000n, // 2 kg/day
+      dailyWastageMicro: 100_000n, // 0.1 kg/day
+      leadTimeDays: 3,
+      safetyDays: 2,
+    });
+    // demandTarget = 2.1 kg * 5 days = 10.5 kg > 10 kg par -> deficit = 10.5 - 2.0 = 8.5 kg
+    expect(rec.targetStockMicro).toBe(10_500_000n);
+    expect(rec.recommendedMicro).toBe(8_500_000n);
   });
 });

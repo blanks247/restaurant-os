@@ -42,6 +42,7 @@ export const PERMISSIONS = {
   RECIPE_COST_READ: "recipe.cost.read",
   RECIPE_WRITE: "recipe.write",
   PURCHASE_MANAGE: "purchase.manage",
+  PURCHASE_APPROVE: "purchase.approve",
   EXPENSE_READ: "expense.read",
   EXPENSE_WRITE: "expense.write",
   FINANCE_REPORTS_READ: "finance.reports.read",

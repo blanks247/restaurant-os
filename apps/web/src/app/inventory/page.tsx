@@ -9,6 +9,7 @@ import {
 } from "@restaurant-os/utils";
 import { AppShell } from "../../components/app-shell";
 import { useLocale } from "../../components/locale-provider";
+import { Phase6Nav } from "../../components/phase6-nav";
 import { apiRequest, ensureActiveOutletId } from "../../lib/api";
 
 type TabId = "stock" | "batches" | "wastage" | "counts" | "transfers" | "ledger";
@@ -469,6 +470,7 @@ export default function InventoryPage() {
   return (
     <AppShell>
       <div className="mx-auto max-w-7xl space-y-5">
+        <Phase6Nav />
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl font-bold text-slate-900">{t("inventory.title")}</h1>
           <div className="flex flex-wrap items-center gap-2">

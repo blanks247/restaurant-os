@@ -347,3 +347,162 @@ export function serializeBigInts<T>(value: T): unknown {
   }
   return value;
 }
+
+/**
+ * Phase 6.2 + 6.3 Pure Integer Recipe Costing, Contribution Margin & Smart Reorder Math.
+ * NEVER uses floating-point accumulation for monetary values.
+ * IMPORTANT: Contribution Margin = Selling Price - Total Recipe Cost (Food + Packaging + Labor).
+ * Contribution Margin is NOT Net Business Profit (which also deducts rent, utilities, overheads).
+ */
+export interface RecipeIngredientCostInput {
+  quantityMicro: bigint;
+  /** Wastage / trim buffer in basis points (e.g. 500 = 5.00% extra ingredient required) */
+  wastageBufferBps: number;
+  unitCostPaisePerBase: bigint;
+  isPackaging: boolean;
+}
+
+export interface RecipeCostResult {
+  ingredientCostPaise: bigint;
+  packagingCostPaise: bigint;
+  laborCostPaise: bigint;
+  totalRecipeCostPaise: bigint;
+  sellingPricePaise: bigint;
+  /** Food + packaging + labor cost as basis points of selling price (e.g. 3250 = 32.50%) */
+  foodCostBps: number;
+  /** Selling Price minus Total Recipe Cost (NOT net profit) */
+  contributionMarginPaise: bigint;
+  /** Margin percentage in basis points (e.g. 6750 = 67.50%) */
+  contributionMarginBps: number;
+}
+
+export function applyWastageBufferMicro(
+  quantityMicro: bigint,
+  wastageBufferBps: number,
+): bigint {
+  if (quantityMicro < 0n || wastageBufferBps < 0) {
+    throw new Error("Quantity and wastage buffer cannot be negative");
+  }
+  if (wastageBufferBps === 0) return quantityMicro;
+  const bps = BigInt(Math.round(wastageBufferBps));
+  return (quantityMicro * (10000n + bps) + 5000n) / 10000n;
+}
+
+export function calculateRecipeCost(params: {
+  ingredients: RecipeIngredientCostInput[];
+  yieldServings: number;
+  laborCostPaise: bigint;
+  sellingPricePaise: bigint;
+}): RecipeCostResult {
+  const yieldBig = BigInt(Math.max(1, Math.round(params.yieldServings)));
+  let batchIngredientPaise = 0n;
+  let batchPackagingPaise = 0n;
+
+  for (const line of params.ingredients) {
+    const effectiveMicro = applyWastageBufferMicro(
+      line.quantityMicro,
+      line.wastageBufferBps,
+    );
+    const lineCost = computeStockLineValuePaise(
+      effectiveMicro,
+      line.unitCostPaisePerBase,
+    );
+    if (line.isPackaging) {
+      batchPackagingPaise += lineCost;
+    } else {
+      batchIngredientPaise += lineCost;
+    }
+  }
+
+  const ingredientCostPaise = (batchIngredientPaise + yieldBig / 2n) / yieldBig;
+  const packagingCostPaise = (batchPackagingPaise + yieldBig / 2n) / yieldBig;
+  const laborCostPaise = params.laborCostPaise;
+  const totalRecipeCostPaise =
+    ingredientCostPaise + packagingCostPaise + laborCostPaise;
+  const contributionMarginPaise = params.sellingPricePaise - totalRecipeCostPaise;
+
+  let foodCostBps = 0;
+  let contributionMarginBps = 0;
+  if (params.sellingPricePaise > 0n) {
+    foodCostBps = Number(
+      (totalRecipeCostPaise * 10000n + params.sellingPricePaise / 2n) /
+        params.sellingPricePaise,
+    );
+    contributionMarginBps = Number(
+      (contributionMarginPaise * 10000n + params.sellingPricePaise / 2n) /
+        params.sellingPricePaise,
+    );
+  }
+
+  return {
+    ingredientCostPaise,
+    packagingCostPaise,
+    laborCostPaise,
+    totalRecipeCostPaise,
+    sellingPricePaise: params.sellingPricePaise,
+    foodCostBps,
+    contributionMarginPaise,
+    contributionMarginBps,
+  };
+}
+
+export type MenuEngineeringQuadrant = "STAR" | "PLOWHORSE" | "PUZZLE" | "DOG";
+
+export function classifyMenuEngineering(params: {
+  unitsSold: number;
+  avgUnitsSold: number;
+  contributionMarginPaise: bigint;
+  avgContributionMarginPaise: bigint;
+}): MenuEngineeringQuadrant {
+  const highPop = params.unitsSold >= params.avgUnitsSold;
+  const highMargin =
+    params.contributionMarginPaise >= params.avgContributionMarginPaise;
+  if (highPop && highMargin) return "STAR";
+  if (highPop && !highMargin) return "PLOWHORSE";
+  if (!highPop && highMargin) return "PUZZLE";
+  return "DOG";
+}
+
+/**
+ * Explainable Smart Reorder Intelligence:
+ * Computes recommended purchase quantity in micro-base units using transparent inputs.
+ * Estimates are operational suggestions, never guaranteed demand predictions.
+ */
+export function calculateSmartReorderMicro(params: {
+  onHandMicro: bigint;
+  pendingPoMicro: bigint;
+  minStockMicro: bigint;
+  maxStockMicro: bigint;
+  dailyConsumptionMicro: bigint;
+  dailyWastageMicro: bigint;
+  leadTimeDays: number;
+  safetyDays?: number;
+}): {
+  recommendedMicro: bigint;
+  projectedLeadTimeDemandMicro: bigint;
+  effectiveAvailableMicro: bigint;
+  targetStockMicro: bigint;
+} {
+  const lead = BigInt(Math.max(1, Math.round(params.leadTimeDays)));
+  const safety = BigInt(Math.max(1, Math.round(params.safetyDays ?? 2)));
+  const dailyNeed = params.dailyConsumptionMicro + params.dailyWastageMicro;
+  const projectedLeadTimeDemandMicro = dailyNeed * lead;
+  const demandTarget = dailyNeed * (lead + safety);
+  const parTarget =
+    params.maxStockMicro > params.minStockMicro
+      ? params.maxStockMicro
+      : params.minStockMicro * 2n;
+  const targetStockMicro = demandTarget > parTarget ? demandTarget : parTarget;
+  const effectiveAvailableMicro = params.onHandMicro + params.pendingPoMicro;
+  const deficit = targetStockMicro - effectiveAvailableMicro;
+  const needsReorder =
+    effectiveAvailableMicro <= params.minStockMicro ||
+    effectiveAvailableMicro < projectedLeadTimeDemandMicro;
+
+  return {
+    recommendedMicro: needsReorder && deficit > 0n ? deficit : 0n,
+    projectedLeadTimeDemandMicro,
+    effectiveAvailableMicro,
+    targetStockMicro,
+  };
+}

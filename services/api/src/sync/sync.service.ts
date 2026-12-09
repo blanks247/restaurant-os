@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable } from "@nestjs/common";
+import { ForbiddenException, Injectable, Optional } from "@nestjs/common";
 import { Prisma, PrismaClient, withTenantContext } from "@restaurant-os/database";
 import type {
   AuthenticatedTenantUser,
@@ -13,6 +13,7 @@ import {
 } from "@restaurant-os/utils";
 import { MenuService } from "../menu/menu.service";
 import { getIndianFinancialYear } from "../pos/pos-billing.service";
+import { RecipesService } from "../recipes/recipes.service";
 import { AuditLogService } from "../security/audit-log.service";
 import type { SyncEventDto, SyncPushDto } from "./sync.dto";
 
@@ -67,6 +68,7 @@ export class SyncService {
     private readonly prisma: PrismaClient,
     private readonly menuService: MenuService,
     private readonly auditLog: AuditLogService,
+    @Optional() private readonly recipesService?: RecipesService,
   ) {}
 
   private assertOutletAccess(user: AuthenticatedTenantUser, outletId: string): void {
@@ -401,6 +403,26 @@ export class SyncService {
             status: "UNPAID",
           },
         });
+
+        // Phase 6.2: Automatic recipe deduction on offline bill sync (never drops paid bill; logs negative-stock exception if short)
+        if (this.recipesService) {
+          const dedRes = await this.recipesService.deductForBillInTx(tx, {
+            tenantId: user.tenantId,
+            outletId: ev.outletId,
+            billId: bill.id,
+            orderType: payload.orderType,
+            items: lineSpecs.map((l) => ({
+              productId: l.productId,
+              quantity: l.quantity,
+            })),
+            actorUserId: user.userId,
+          });
+          if (dedRes.negativeStockExceptions.length > 0) {
+            conflicts.push(
+              `Offline bill synced with negative stock exception on ${dedRes.negativeStockExceptions.length} ingredient(s).`,
+            );
+          }
+        }
 
         // Process offline payments with strict payment safety
         let confirmedPaidPaise = 0;
