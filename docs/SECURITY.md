@@ -70,3 +70,12 @@ Permissions are granular and configurable per tenant. Below are the 7 system-see
 - IndexedDB is origin-scoped but **unencrypted at the browser profile level** if an attacker gains physical OS-level access to an unlocked POS terminal.
 - Mitigation for pilot & production terminals: use dedicated OS user accounts with screen lock, full-disk encryption (BitLocker / FileVault / Android FBE), and strict HTTPS + CSP headers to prevent XSS.
 
+
+---
+
+## Phase 7–9 Security Controls
+
+- **Public Storefront / QR / Webhook Routing:** Uses narrow `SECURITY DEFINER` PostgreSQL lookup functions (`resolve_storefront_tenant`, `resolve_table_qr_tenant`, `resolve_online_order_tracking_tenant`, `resolve_payment_gateway_order_tenant`) with fixed `search_path = pg_catalog, public` returning only routing IDs (zero PII), followed by full execution inside `withTenantContext()`.
+- **Isolated SaaS Super Admin Plane:** `SuperAdminAuthGuard` enforces `scope: "SUPER_ADMIN"` and `audience: "restaurantos-super-admin"` signed with an isolated secret (`SUPER_ADMIN_JWT_SECRET`), rejecting restaurant tenant JWTs. `platform_audit_logs` is protected by a PostgreSQL `BEFORE UPDATE OR DELETE` immutability trigger.
+- **Financial & Loyalty Ledger Immutability:** PostgreSQL `BEFORE DELETE` triggers protect `online_orders`, `payment_transactions`, `expenses`, and `subscription_payments`; `BEFORE UPDATE OR DELETE` triggers protect `loyalty_transactions` and `platform_audit_logs`.
+- **Consent Enforcement:** CRM campaigns strictly filter `marketing_consent = true` at the database query level.

@@ -141,3 +141,14 @@ All procurement history endpoints (`GET /api/v1/purchase-orders`, `/grn`, `/supp
 - **Request Query Params:** `cursor` (opaque ID or `<isoTimestamp>|<uuid>` for unified supplier ledger), `limit` (`1..100`), plus resource filters (`status`, `supplierId`, `method`, `movementType`, `entryType`).
 - **Response Metadata:** `pagination: { limit: number, hasMore: boolean, nextCursor: string | null }`.
 - **Tenant & Outlet Isolation:** Cursors are validated within `withTenantContext()` under PostgreSQL `FORCE ROW LEVEL SECURITY` and outlet scope; supplying a cursor belonging to another tenant or outlet returns an empty page (`[]`, `hasMore: false`).
+
+---
+
+## Phase 7–9 API Surface Summary
+
+- **Online Ordering & QR (`/api/v1/public/*`, `/api/v1/online-orders/*`, `/api/v1/integrations/*`):** Public storefront discovery, guest/customer auth, server-priced checkout, Razorpay HMAC-SHA256 verification & deduplicated webhooks, live order tracking, no-login QR table ordering & revocation, delivery zones, Swiggy/Zomato/ONDC adapters, WhatsApp localized logs, and Online Profitability (Contribution Margin != Net Profit).
+- **Finance & Expenses (`/api/v1/finance/*`):** Idempotent expenses, soft-void with reason, cursor-paginated listing, real-data P&L Estimate (`isAuditedAccountingProfit: false`), Cash Flow, GST Summary, and Accounting CSV export (`text/csv`).
+- **Business Analytics (`/api/v1/analytics/*`):** Overview (period growth, daily series, Online vs. POS), Product & Category performance, 24h IST Hourly Sales, Cashier accountability, and Multi-Outlet Comparison.
+- **SaaS Super Admin (`/api/v1/admin/*`, `/api/v1/announcements/active`):** Isolated `SUPER_ADMIN` JWT authentication, Overview/MRR/Churn/Health, Tenant lifecycle & Subscriptions (without reading tenant business data), configurable Pricing Plans, System Announcements, and cursor-paginated append-only `platform_audit_logs`.
+- **CRM, Staff Ops & Menu Schedules (`/api/v1/crm/*`, `/api/v1/staff-ops/*`, `/api/v1/menu/*`):** Customer directory & RFM segmentation, Loyalty Program, idempotent earn/redeem/birthday/referral ledger, Feedback, strictly consent-filtered Campaigns, Attendance clock-in/out, Leave Requests & approvals, Shift Rosters, Tasks, Payroll CSV export, IST Menu Schedules, Bulk Menu CSV import/export, and outlet menu duplication.
+
