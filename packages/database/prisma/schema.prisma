@@ -93,8 +93,13 @@ model Tenant {
   products       Product[]
   addonGroups    AddonGroup[]
   inventoryItems InventoryItem[]
-  recipes        Recipe[]
-  suppliers      Supplier[]
+  recipes             Recipe[]
+  suppliers           Supplier[]
+  storefrontConfigs   StorefrontConfig[]
+  customerProfiles    CustomerProfile[]
+  coupons             Coupon[]
+  integrationConfigs  IntegrationConfig[]
+  recipeImportBatches RecipeImportBatch[]
 
   @@map("tenants")
 }
@@ -196,9 +201,14 @@ model Outlet {
   transfersIn      StockTransfer[]         @relation("TransferToOutlet")
   purchaseOrders   PurchaseOrder[]
   grns             GoodsReceivedNote[]
-  supplierInvoices SupplierInvoice[]
-  supplierPayments SupplierPayment[]
-  purchaseReturns  PurchaseReturn[]
+  supplierInvoices    SupplierInvoice[]
+  supplierPayments    SupplierPayment[]
+  purchaseReturns     PurchaseReturn[]
+  storefrontConfig    StorefrontConfig?
+  deliveryZones       DeliveryZone[]
+  onlineOrders        OnlineOrder[]
+  paymentTransactions PaymentTransaction[]
+  tableQrSessions     TableQrSession[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -736,9 +746,10 @@ model Order {
   outlet Outlet         @relation(fields: [tenantId, outletId], references: [tenantId, id])
   shift  RegisterShift? @relation(fields: [tenantId, shiftId], references: [tenantId, id])
   table  DiningTable?   @relation(fields: [tenantId, tableId], references: [tenantId, id])
-  items  OrderItem[]
-  kots   Kot[]
-  bill   Bill?
+  items       OrderItem[]
+  kots        Kot[]
+  bill        Bill?
+  onlineOrder OnlineOrder?
 
   @@unique([tenantId, id])
   @@unique([tenantId, idempotencyKey])
@@ -1596,4 +1607,333 @@ model PurchaseReturnItem {
 
   @@index([tenantId, returnId])
   @@map("purchase_return_items")
+}
+
+// ============================================================================
+// 7. PHASE 7: ONLINE ORDERING, QR TABLES, PAYMENT GATEWAY, INTEGRATIONS & DELIVERY
+// ============================================================================
+
+enum OnlineOrderStatus {
+  RECEIVED
+  PAYMENT_PENDING
+  PAYMENT_CONFIRMED
+  ACCEPTED
+  PREPARING
+  READY
+  DISPATCHED
+  DELIVERED
+  CANCELLED
+  REFUNDED
+}
+
+enum OnlineChannel {
+  WEBSITE
+  QR_TABLE
+  SWIGGY
+  ZOMATO
+  ONDC
+  WHATSAPP
+}
+
+enum CouponDiscountType {
+  PERCENT
+  FLAT_PAISE
+}
+
+enum GatewayPaymentStatus {
+  INITIATED
+  AUTHORIZED
+  CAPTURED
+  FAILED
+  PARTIALLY_REFUNDED
+  REFUNDED
+}
+
+enum IntegrationChannel {
+  RAZORPAY
+  SWIGGY
+  ZOMATO
+  ONDC
+  WHATSAPP
+}
+
+enum IntegrationStatus {
+  NOT_CONFIGURED
+  SANDBOX
+  AWAITING_APPROVAL
+  ACTIVE
+  ERROR
+}
+
+enum DeliveryStatus {
+  NOT_REQUIRED
+  UNASSIGNED
+  ASSIGNED
+  PICKED_UP
+  OUT_FOR_DELIVERY
+  DELIVERED
+  FAILED
+}
+
+model StorefrontConfig {
+  id                     String   @id @default(uuid()) @db.Uuid
+  tenantId               String   @map("tenant_id") @db.Uuid
+  outletId               String   @unique @map("outlet_id") @db.Uuid
+  slug                   String   @unique
+  brandTitle             String   @map("brand_title")
+  taglineI18n            Json     @default("{}") @map("tagline_i18n")
+  primaryColor           String   @default("#EA580C") @map("primary_color")
+  bannerUrl              String?  @map("banner_url")
+  isOrderingEnabled      Boolean  @default(true) @map("is_ordering_enabled")
+  enableDelivery         Boolean  @default(true) @map("enable_delivery")
+  enablePickup           Boolean  @default(true) @map("enable_pickup")
+  enableTakeaway         Boolean  @default(true) @map("enable_takeaway")
+  allowGuestCheckout     Boolean  @default(true) @map("allow_guest_checkout")
+  enableOnlinePayment    Boolean  @default(true) @map("enable_online_payment")
+  enableCashOnDelivery   Boolean  @default(true) @map("enable_cash_on_delivery")
+  supportWhatsappPhone   String?  @map("support_whatsapp_phone")
+  defaultPackagingPaise  Int      @default(1500) @map("default_packaging_paise")
+  createdAt              DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  outlet Outlet @relation(fields: [tenantId, outletId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, outletId])
+  @@index([tenantId])
+  @@map("storefront_configs")
+}
+
+model CustomerProfile {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  name            String
+  phone           String
+  email           String?
+  passwordHash    String?  @map("password_hash")
+  preferredLocale String   @default("en-IN") @map("preferred_locale")
+  savedAddresses  Json     @default("[]") @map("saved_addresses")
+  whatsappOptIn   Boolean  @default(false) @map("whatsapp_opt_in")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id])
+  onlineOrders OnlineOrder[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, phone])
+  @@index([tenantId, phone])
+  @@map("customer_profiles")
+}
+
+model Coupon {
+  id               String             @id @default(uuid()) @db.Uuid
+  tenantId         String             @map("tenant_id") @db.Uuid
+  code             String
+  discountType     CouponDiscountType @map("discount_type")
+  discountValue    Int                @map("discount_value")
+  minOrderPaise    Int                @default(0) @map("min_order_paise")
+  maxDiscountPaise Int?               @map("max_discount_paise")
+  usageLimit       Int?               @map("usage_limit")
+  usedCount        Int                @default(0) @map("used_count")
+  validFrom        DateTime           @default(now()) @map("valid_from") @db.Timestamptz(6)
+  validUntil       DateTime?          @map("valid_until") @db.Timestamptz(6)
+  isActive         Boolean            @default(true) @map("is_active")
+  createdAt        DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, code])
+  @@index([tenantId, isActive])
+  @@map("coupons")
+}
+
+model DeliveryZone {
+  id                     String   @id @default(uuid()) @db.Uuid
+  tenantId               String   @map("tenant_id") @db.Uuid
+  outletId               String   @map("outlet_id") @db.Uuid
+  name                   String
+  pincodes               Json     @default("[]")
+  deliveryFeePaise       Int      @default(3000) @map("delivery_fee_paise")
+  freeDeliveryAbovePaise Int?     @map("free_delivery_above_paise")
+  minOrderPaise          Int      @default(15000) @map("min_order_paise")
+  estimatedMinutes       Int      @default(35) @map("estimated_minutes")
+  isActive               Boolean  @default(true) @map("is_active")
+  createdAt              DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  outlet       Outlet        @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  onlineOrders OnlineOrder[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, outletId, isActive])
+  @@map("delivery_zones")
+}
+
+model TableQrSession {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  outletId     String   @map("outlet_id") @db.Uuid
+  tableId      String   @map("table_id") @db.Uuid
+  sessionToken String   @unique @map("session_token")
+  isRevoked    Boolean  @default(false) @map("is_revoked")
+  expiresAt    DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  outlet Outlet @relation(fields: [tenantId, outletId], references: [tenantId, id])
+
+  @@index([tenantId, outletId, tableId])
+  @@map("table_qr_sessions")
+}
+
+model OnlineOrder {
+  id                      String            @id @default(uuid()) @db.Uuid
+  tenantId                String            @map("tenant_id") @db.Uuid
+  outletId                String            @map("outlet_id") @db.Uuid
+  orderId                 String            @unique @map("order_id") @db.Uuid
+  customerId              String?           @map("customer_id") @db.Uuid
+  deliveryZoneId          String?           @map("delivery_zone_id") @db.Uuid
+  channel                 OnlineChannel     @default(WEBSITE)
+  externalOrderId         String?           @map("external_order_id")
+  trackingToken           String            @unique @map("tracking_token")
+  idempotencyKey          String            @map("idempotency_key")
+  status                  OnlineOrderStatus @default(RECEIVED)
+  customerName            String            @map("customer_name")
+  customerPhone           String            @map("customer_phone")
+  customerLocale          String            @default("en-IN") @map("customer_locale")
+  deliveryAddress         Json?             @map("delivery_address")
+  couponCode              String?           @map("coupon_code")
+  subtotalPaise           BigInt            @default(0) @map("subtotal_paise")
+  discountPaise           BigInt            @default(0) @map("discount_paise")
+  taxPaise                BigInt            @default(0) @map("tax_paise")
+  deliveryFeePaise        BigInt            @default(0) @map("delivery_fee_paise")
+  packagingCostPaise      BigInt            @default(0) @map("packaging_cost_paise")
+  platformCommissionPaise BigInt            @default(0) @map("platform_commission_paise")
+  gatewayFeePaise         BigInt            @default(0) @map("gateway_fee_paise")
+  deliveryCostPaise       BigInt            @default(0) @map("delivery_cost_paise")
+  refundedPaise           BigInt            @default(0) @map("refunded_paise")
+  grandTotalPaise         BigInt            @default(0) @map("grand_total_paise")
+  deliveryStatus          DeliveryStatus    @default(NOT_REQUIRED) @map("delivery_status")
+  deliveryPartnerName     String?           @map("delivery_partner_name")
+  deliveryPartnerPhone    String?           @map("delivery_partner_phone")
+  deliveryFailureReason   String?           @map("delivery_failure_reason")
+  cancelReason            String?           @map("cancel_reason")
+  createdAt               DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  outlet       Outlet               @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  order        Order                @relation(fields: [tenantId, orderId], references: [tenantId, id])
+  customer     CustomerProfile?     @relation(fields: [tenantId, customerId], references: [tenantId, id])
+  deliveryZone DeliveryZone?        @relation(fields: [tenantId, deliveryZoneId], references: [tenantId, id])
+  transactions PaymentTransaction[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, orderId])
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, outletId, status, createdAt(sort: Desc)])
+  @@index([tenantId, outletId, channel])
+  @@map("online_orders")
+}
+
+model PaymentTransaction {
+  id                  String               @id @default(uuid()) @db.Uuid
+  tenantId            String               @map("tenant_id") @db.Uuid
+  outletId            String               @map("outlet_id") @db.Uuid
+  onlineOrderId       String               @map("online_order_id") @db.Uuid
+  provider            String               @default("RAZORPAY")
+  gatewayOrderId      String               @map("gateway_order_id")
+  gatewayPaymentId    String?              @map("gateway_payment_id")
+  amountPaise         BigInt               @map("amount_paise")
+  refundedPaise       BigInt               @default(0) @map("refunded_paise")
+  currency            String               @default("INR")
+  status              GatewayPaymentStatus @default(INITIATED)
+  idempotencyKey      String               @map("idempotency_key")
+  lastWebhookEventId  String?              @map("last_webhook_event_id")
+  verifiedAt          DateTime?            @map("verified_at") @db.Timestamptz(6)
+  failureReason       String?              @map("failure_reason")
+  metadata            Json                 @default("{}")
+  createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  outlet      Outlet      @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  onlineOrder OnlineOrder @relation(fields: [tenantId, onlineOrderId], references: [tenantId, id])
+
+  @@unique([tenantId, idempotencyKey])
+  @@unique([tenantId, gatewayOrderId])
+  @@unique([tenantId, lastWebhookEventId])
+  @@index([tenantId, outletId, status])
+  @@map("payment_transactions")
+}
+
+model IntegrationConfig {
+  id                   String             @id @default(uuid()) @db.Uuid
+  tenantId             String             @map("tenant_id") @db.Uuid
+  channel              IntegrationChannel
+  status               IntegrationStatus  @default(NOT_CONFIGURED)
+  commissionBps        Int                @default(0) @map("commission_bps")
+  outletMappings       Json               @default("{}") @map("outlet_mappings")
+  webhookSecretHash    String?            @map("webhook_secret_hash")
+  healthStatus         String             @default("AWAITING_CREDENTIALS") @map("health_status")
+  lastSyncAt           DateTime?          @map("last_sync_at") @db.Timestamptz(6)
+  lastError            String?            @map("last_error")
+  updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, channel])
+  @@map("integration_configs")
+}
+
+model IntegrationEventLog {
+  id              String             @id @default(uuid()) @db.Uuid
+  tenantId        String             @map("tenant_id") @db.Uuid
+  channel         IntegrationChannel
+  direction       String             @default("INBOUND")
+  eventType       String             @map("event_type")
+  externalEventId String             @map("external_event_id")
+  status          String             @default("RECEIVED")
+  retryCount      Int                @default(0) @map("retry_count")
+  nextRetryAt     DateTime?          @map("next_retry_at") @db.Timestamptz(6)
+  errorMessage    String?            @map("error_message")
+  payload         Json               @default("{}")
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([tenantId, channel, externalEventId])
+  @@index([tenantId, channel, status, createdAt(sort: Desc)])
+  @@map("integration_event_logs")
+}
+
+model NotificationLog {
+  id                String   @id @default(uuid()) @db.Uuid
+  tenantId          String   @map("tenant_id") @db.Uuid
+  outletId          String?  @map("outlet_id") @db.Uuid
+  channel           String   @default("WHATSAPP")
+  templateName      String   @map("template_name")
+  locale            String   @default("en-IN")
+  recipientPhone    String   @map("recipient_phone")
+  status            String   @default("MOCK_SENT")
+  providerMessageId String?  @map("provider_message_id")
+  payload           Json     @default("{}")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("notification_logs")
+}
+
+model RecipeImportBatch {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  fileName     String   @map("file_name")
+  totalRows    Int      @map("total_rows")
+  importedRows Int      @map("imported_rows")
+  failedRows   Int      @map("failed_rows")
+  errorSummary Json     @default("[]") @map("error_summary")
+  importedBy   String   @map("imported_by") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("recipe_import_batches")
 }

@@ -228,6 +228,37 @@
     "estimatedCost": "అంచనా ఖర్చు",
     "preferredSupplier": "ప్రాధాన్య సప్లయర్",
     "reorderDisclaimer": "అంచనాలు ప్రస్తుత స్టాక్, పెండింగ్ POలు, కనీస స్థాయిలు, లీడ్ టైమ్ మరియు ఇటీవలి వినియోగంపై ఆధారపడి ఉంటాయి — ఇవి ఖచ్చితమైన అంచనాలు కావు.",
-    "emptyState": "ఇంకా రికార్డులు ఏవీ లేవు."
+    "emptyState": "ఇంకా రికార్డులు ఏవీ లేవు.",
+    "downloadGstPdf": "GST PDF డౌన్‌లోడ్"
+  },
+  "online": {
+    "navOnlineOrders": "ఆన్‌లైన్ ఆర్డర్లు",
+    "navIntegrations": "ఇంటిగ్రేషన్స్",
+    "title": "ఆన్‌లైన్ ఆర్డరింగ్ & డెలివరీ",
+    "tabOrders": "లైవ్ ఆర్డర్లు",
+    "tabStorefront": "స్టోర్‌ఫ్రంట్ & జోన్లు",
+    "tabQr": "టేబుల్ QR",
+    "tabProfitability": "ఆన్‌లైన్ లాభదాయకత",
+    "placeOrder": "ఆర్డర్ చేయండి",
+    "delivery": "డెలివరీ",
+    "pickup": "పికప్",
+    "takeaway": "టేక్అవే",
+    "guestCheckout": "గెస్ట్ చెకౌట్",
+    "customerLogin": "కస్టమర్ లాగిన్",
+    "applyCoupon": "కూపన్ కోడ్",
+    "trackOrder": "లైవ్ ఆర్డర్ స్థితి",
+    "outOfStock": "స్టాక్ లేదు",
+    "qrTableTitle": "టేబుల్ QR మెనూ",
+    "noLoginRequired": "లాగిన్ అవసరం లేదు — ఆర్డర్లు నేరుగా కిచెన్‌కు వెళ్తాయి",
+    "regenerateQr": "QR మళ్లీ రూపొందించు",
+    "revokeQr": "QR రద్దు చేయి",
+    "integrationsTitle": "ఆర్డరింగ్ ఛానెల్స్, చెల్లింపులు & వాట్సాప్",
+    "bulkImportTitle": "బల్క్ రెసిపీ CSV ఇంపోర్ట్",
+    "bulkImportDrop": "CSV ఫైల్‌ను ఇక్కడ డ్రాప్ చేయండి లేదా ఎంచుకోండి (కాలమ్స్: product_name, ingredient_sku, quantity, unit, wastage_pct)",
+    "recipeBulkImportTitle": "బల్క్ రెసిపీ CSV/Excel ఇంపోర్ట్",
+    "recipeBulkImportHint": "CSV/TSV ఫైల్‌ను డ్రాగ్ చేసి డ్రాప్ చేయండి, కాలమ్స్ మ్యాప్ చేయండి, పదార్థాలు & యూనిట్లు తనిఖీ చేసి ఇంపోర్ట్ నిర్ధారించండి.",
+    "dropCsvHere": "CSV/TSV ఫైల్‌ను ఇక్కడ డ్రాగ్-డ్రాప్ చేయండి లేదా క్రింద ఎంచుకోండి",
+    "confirmBulkImport": "సరైన రెసిపీలను ఇంపోర్ట్ చేయండి",
+    "importHistory": "ఇటీవలి రెసిపీ ఇంపోర్ట్ చరిత్ర"
   }
 }

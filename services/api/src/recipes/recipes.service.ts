@@ -332,11 +332,60 @@ export class RecipesService {
     user: AuthenticatedTenantUser,
     dto: BulkUpsertRecipesDto,
   ) {
-    const results = [];
-    for (const r of dto.recipes) {
-      results.push(await this.upsertRecipe(user, r));
+    const results: unknown[] = [];
+    const errors: Array<{ rowIndex: number; productId: string; error: string }> = [];
+
+    for (let idx = 0; idx < dto.recipes.length; idx++) {
+      const r = dto.recipes[idx];
+      try {
+        results.push(await this.upsertRecipe(user, r));
+      } catch (err) {
+        errors.push({
+          rowIndex: idx + 1,
+          productId: r.productId,
+          error: err instanceof Error ? err.message : "Validation failed",
+        });
+      }
     }
-    return { count: results.length, recipes: results };
+
+    const batch = await withTenantContext(
+      this.prisma,
+      user.tenantId,
+      async (tx) =>
+        tx.recipeImportBatch.create({
+          data: {
+            tenantId: user.tenantId,
+            fileName: dto.fileName?.trim() || "bulk-recipes.csv",
+            totalRows: dto.recipes.length,
+            importedRows: results.length,
+            failedRows: errors.length,
+            errorSummary: errors,
+            importedBy: user.userId,
+          },
+        }),
+    );
+
+    return {
+      batchId: batch.id,
+      count: results.length,
+      failedCount: errors.length,
+      errors,
+      recipes: results,
+    };
+  }
+
+  async listImportHistory(user: AuthenticatedTenantUser) {
+    const batches = await withTenantContext(
+      this.prisma,
+      user.tenantId,
+      async (tx) =>
+        tx.recipeImportBatch.findMany({
+          where: { tenantId: user.tenantId },
+          orderBy: { createdAt: "desc" },
+          take: 50,
+        }),
+    );
+    return { batches };
   }
 
   async duplicateRecipe(

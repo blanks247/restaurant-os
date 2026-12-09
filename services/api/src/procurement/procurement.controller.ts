@@ -6,8 +6,10 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UseGuards,
 } from "@nestjs/common";
+import type { Response } from "express";
 import { PERMISSIONS } from "@restaurant-os/types";
 import {
   PermissionsGuard,
@@ -25,12 +27,16 @@ import {
   MapSupplierItemDto,
   RecordSupplierPaymentDto,
 } from "./procurement.dto";
+import { PoPdfService } from "./po-pdf.service";
 import { ProcurementService } from "./procurement.service";
 
 @Controller("api/v1")
 @UseGuards(TenantAuthGuard, PermissionsGuard)
 export class ProcurementController {
-  constructor(private readonly procurementService: ProcurementService) {}
+  constructor(
+    private readonly procurementService: ProcurementService,
+    private readonly poPdfService: PoPdfService,
+  ) {}
 
   // Suppliers
   @Get("suppliers")
@@ -160,6 +166,23 @@ export class ProcurementController {
     return {
       data: await this.procurementService.cancelPurchaseOrder(req.user!, poId, dto),
     };
+  }
+
+  @Get("purchase-orders/:poId/pdf")
+  @RequirePermissions(PERMISSIONS.INVENTORY_READ)
+  async downloadPurchaseOrderPdf(
+    @Param("poId") poId: string,
+    @Req() req: TenantAuthenticatedRequest,
+    @Res() res: Response,
+  ) {
+    const { buffer, filename } = await this.poPdfService.generatePurchaseOrderPdf(
+      req.user!,
+      poId,
+    );
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.setHeader("Content-Length", String(buffer.length));
+    res.send(buffer);
   }
 
   // Goods Received Notes (GRN)

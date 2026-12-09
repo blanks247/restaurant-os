@@ -506,3 +506,152 @@ export function calculateSmartReorderMicro(params: {
     targetStockMicro,
   };
 }
+
+/**
+ * Phase 7 Online Ordering, Delivery, Coupons, State Machine & Profitability Math.
+ * All monetary inputs and outputs are exact integer paise (zero floating-point accumulation).
+ * IMPORTANT: Contribution Margin is NOT Net Business Profit.
+ */
+export function calculateCouponDiscountPaise(params: {
+  subtotalPaise: number;
+  discountType: "PERCENT" | "FLAT_PAISE";
+  /** For PERCENT: basis points (e.g., 1500 = 15%); for FLAT_PAISE: integer paise */
+  discountValue: number;
+  minOrderPaise?: number;
+  maxDiscountPaise?: number | null;
+}): { eligible: boolean; discountPaise: number; reason?: string } {
+  const minOrder = params.minOrderPaise ?? 0;
+  if (params.subtotalPaise < minOrder) {
+    return {
+      eligible: false,
+      discountPaise: 0,
+      reason: `Minimum order of ₹${(minOrder / 100).toFixed(2)} required.`,
+    };
+  }
+  let raw = 0;
+  if (params.discountType === "PERCENT") {
+    raw = Math.round((params.subtotalPaise * params.discountValue) / 10000);
+  } else {
+    raw = Math.round(params.discountValue);
+  }
+  if (params.maxDiscountPaise != null && params.maxDiscountPaise > 0) {
+    raw = Math.min(raw, params.maxDiscountPaise);
+  }
+  return {
+    eligible: true,
+    discountPaise: Math.max(0, Math.min(raw, params.subtotalPaise)),
+  };
+}
+
+export function calculateDeliveryChargePaise(params: {
+  orderType: "DELIVERY" | "PICKUP" | "TAKEAWAY" | "DINE_IN";
+  subtotalPaise: number;
+  zoneFeePaise: number;
+  freeDeliveryAbovePaise?: number | null;
+  minOrderPaise?: number;
+}): { eligible: boolean; deliveryFeePaise: number; reason?: string } {
+  if (params.orderType !== "DELIVERY") {
+    return { eligible: true, deliveryFeePaise: 0 };
+  }
+  const minOrder = params.minOrderPaise ?? 0;
+  if (params.subtotalPaise < minOrder) {
+    return {
+      eligible: false,
+      deliveryFeePaise: 0,
+      reason: `Minimum delivery order of ₹${(minOrder / 100).toFixed(2)} required for this zone.`,
+    };
+  }
+  if (
+    params.freeDeliveryAbovePaise != null &&
+    params.freeDeliveryAbovePaise > 0 &&
+    params.subtotalPaise >= params.freeDeliveryAbovePaise
+  ) {
+    return { eligible: true, deliveryFeePaise: 0 };
+  }
+  return { eligible: true, deliveryFeePaise: Math.max(0, Math.round(params.zoneFeePaise)) };
+}
+
+export type OnlineOrderLifecycleStatus =
+  | "RECEIVED"
+  | "PAYMENT_PENDING"
+  | "PAYMENT_CONFIRMED"
+  | "ACCEPTED"
+  | "PREPARING"
+  | "READY"
+  | "DISPATCHED"
+  | "DELIVERED"
+  | "CANCELLED"
+  | "REFUNDED";
+
+const ALLOWED_ONLINE_ORDER_TRANSITIONS: Record<
+  OnlineOrderLifecycleStatus,
+  readonly OnlineOrderLifecycleStatus[]
+> = {
+  RECEIVED: ["PAYMENT_PENDING", "PAYMENT_CONFIRMED", "ACCEPTED", "CANCELLED"],
+  PAYMENT_PENDING: ["PAYMENT_CONFIRMED", "CANCELLED"],
+  PAYMENT_CONFIRMED: ["ACCEPTED", "CANCELLED", "REFUNDED"],
+  ACCEPTED: ["PREPARING", "CANCELLED", "REFUNDED"],
+  PREPARING: ["READY", "CANCELLED", "REFUNDED"],
+  READY: ["DISPATCHED", "DELIVERED", "CANCELLED", "REFUNDED"],
+  DISPATCHED: ["DELIVERED", "CANCELLED", "REFUNDED"],
+  DELIVERED: ["REFUNDED"],
+  CANCELLED: ["REFUNDED"],
+  REFUNDED: [],
+};
+
+export function isValidOnlineOrderTransition(
+  from: OnlineOrderLifecycleStatus,
+  to: OnlineOrderLifecycleStatus,
+): boolean {
+  if (from === to) return true;
+  return ALLOWED_ONLINE_ORDER_TRANSITIONS[from]?.includes(to) ?? false;
+}
+
+export interface OnlineProfitabilityInput {
+  grossItemSalesPaise: bigint;
+  discountsPaise: bigint;
+  gstCollectedPaise: bigint;
+  platformCommissionPaise: bigint;
+  gatewayFeePaise: bigint;
+  packagingCostPaise: bigint;
+  deliveryCostPaise: bigint;
+  refundsPaise: bigint;
+  otherExpensesPaise?: bigint;
+}
+
+export interface OnlineProfitabilityResult {
+  netSalesExclTaxPaise: bigint;
+  totalChannelCostsPaise: bigint;
+  /** Contribution Margin = Net Sales - (Commission + Gateway + Packaging + Delivery + Refunds + Other). NOT Net Profit. */
+  contributionMarginPaise: bigint;
+  contributionMarginBps: number;
+}
+
+export function calculateOnlineOrderProfitability(
+  input: OnlineProfitabilityInput,
+): OnlineProfitabilityResult {
+  const netSalesExclTaxPaise = input.grossItemSalesPaise - input.discountsPaise;
+  const totalChannelCostsPaise =
+    input.platformCommissionPaise +
+    input.gatewayFeePaise +
+    input.packagingCostPaise +
+    input.deliveryCostPaise +
+    input.refundsPaise +
+    (input.otherExpensesPaise ?? 0n);
+
+  const contributionMarginPaise = netSalesExclTaxPaise - totalChannelCostsPaise;
+  const contributionMarginBps =
+    netSalesExclTaxPaise > 0n
+      ? Number(
+          (contributionMarginPaise * 10000n + netSalesExclTaxPaise / 2n) /
+            netSalesExclTaxPaise,
+        )
+      : 0;
+
+  return {
+    netSalesExclTaxPaise,
+    totalChannelCostsPaise,
+    contributionMarginPaise,
+    contributionMarginBps,
+  };
+}

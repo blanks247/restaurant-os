@@ -228,6 +228,37 @@
     "estimatedCost": "अनुमानित लागत",
     "preferredSupplier": "पसंदीदा आपूर्तिकर्ता",
     "reorderDisclaimer": "अनुमान वर्तमान स्टॉक, लंबित PO, न्यूनतम स्तर, लीड टाइम और हालिया खपत पर आधारित हैं — ये गारंटीड भविष्यवाणी नहीं हैं।",
-    "emptyState": "अभी कोई रिकॉर्ड नहीं मिला।"
+    "emptyState": "अभी कोई रिकॉर्ड नहीं मिला।",
+    "downloadGstPdf": "GST PDF डाउनलोड करें"
+  },
+  "online": {
+    "navOnlineOrders": "ऑनलाइन ऑर्डर",
+    "navIntegrations": "इंटीग्रेशन",
+    "title": "ऑनलाइन ऑर्डरिंग और डिलीवरी",
+    "tabOrders": "लाइव ऑर्डर",
+    "tabStorefront": "स्टोरफ्रंट और ज़ोन",
+    "tabQr": "टेबल QR",
+    "tabProfitability": "ऑनलाइन लाभप्रदता",
+    "placeOrder": "ऑर्डर दें",
+    "delivery": "डिलीवरी",
+    "pickup": "पिकअप",
+    "takeaway": "टेकअवे",
+    "guestCheckout": "गेस्ट चेकआउट",
+    "customerLogin": "ग्राहक लॉगिन",
+    "applyCoupon": "कूपन कोड",
+    "trackOrder": "लाइव ऑर्डर स्थिति",
+    "outOfStock": "स्टॉक समाप्त",
+    "qrTableTitle": "टेबल QR मेनू",
+    "noLoginRequired": "लॉगिन की आवश्यकता नहीं — ऑर्डर सीधे किचन में जाता है",
+    "regenerateQr": "QR पुनः बनाएं",
+    "revokeQr": "QR रद्द करें",
+    "integrationsTitle": "ऑर्डरिंग चैनल, भुगतान और व्हाट्सएप",
+    "bulkImportTitle": "बल्क रेसिपी CSV इम्पोर्ट",
+    "bulkImportDrop": "CSV फ़ाइल यहाँ ड्रॉप करें या चुनें (कॉलम: product_name, ingredient_sku, quantity, unit, wastage_pct)",
+    "recipeBulkImportTitle": "बल्क रेसिपी CSV/Excel इम्पोर्ट",
+    "recipeBulkImportHint": "CSV/TSV फ़ाइल ड्रैग और ड्रॉप करें, कॉलम मैप करें, सामग्री और यूनिट जांचें, और इम्पोर्ट कन्फर्म करें।",
+    "dropCsvHere": "CSV/TSV फ़ाइल यहाँ ड्रैग-ड्रॉप करें या नीचे से चुनें",
+    "confirmBulkImport": "मान्य रेसिपी इम्पोर्ट कन्फर्म करें",
+    "importHistory": "हालिया रेसिपी इम्पोर्ट इतिहास"
   }
 }

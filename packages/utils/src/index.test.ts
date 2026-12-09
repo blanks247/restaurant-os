@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   applyWastageBufferMicro,
+  calculateCouponDiscountPaise,
+  calculateDeliveryChargePaise,
   calculateGst,
+  calculateOnlineOrderProfitability,
   calculateRecipeCost,
   calculateRoundOffPaise,
   calculateShiftExpectedCashPaise,
@@ -10,6 +13,7 @@ import {
   computeStockLineValuePaise,
   computeWeightedAverageCost,
   formatCurrency,
+  isValidOnlineOrderTransition,
   microUnitsToDisplay,
   parseBigIntStrict,
   quantityToMicroUnits,
@@ -208,5 +212,74 @@ describe("Financial & GST Calculation Engine", () => {
     // demandTarget = 2.1 kg * 5 days = 10.5 kg > 10 kg par -> deficit = 10.5 - 2.0 = 8.5 kg
     expect(rec.targetStockMicro).toBe(10_500_000n);
     expect(rec.recommendedMicro).toBe(8_500_000n);
+  });
+
+  it("calculates coupons, delivery charges, online order state transitions & profitability contribution margin", () => {
+    // 20% off capped at ₹100 (10000 paise) on ₹800 (80000 paise)
+    const c1 = calculateCouponDiscountPaise({
+      subtotalPaise: 80000,
+      discountType: "PERCENT",
+      discountValue: 2000,
+      minOrderPaise: 50000,
+      maxDiscountPaise: 10000,
+    });
+    expect(c1).toEqual({ eligible: true, discountPaise: 10000 });
+
+    const c2 = calculateCouponDiscountPaise({
+      subtotalPaise: 30000,
+      discountType: "FLAT_PAISE",
+      discountValue: 5000,
+      minOrderPaise: 50000,
+    });
+    expect(c2.eligible).toBe(false);
+
+    // Delivery charge: ₹40 fee, free above ₹500
+    expect(
+      calculateDeliveryChargePaise({
+        orderType: "DELIVERY",
+        subtotalPaise: 35000,
+        zoneFeePaise: 4000,
+        freeDeliveryAbovePaise: 50000,
+        minOrderPaise: 20000,
+      }),
+    ).toEqual({ eligible: true, deliveryFeePaise: 4000 });
+
+    expect(
+      calculateDeliveryChargePaise({
+        orderType: "DELIVERY",
+        subtotalPaise: 55000,
+        zoneFeePaise: 4000,
+        freeDeliveryAbovePaise: 50000,
+      }),
+    ).toEqual({ eligible: true, deliveryFeePaise: 0 });
+
+    expect(
+      calculateDeliveryChargePaise({
+        orderType: "PICKUP",
+        subtotalPaise: 10000,
+        zoneFeePaise: 4000,
+      }),
+    ).toEqual({ eligible: true, deliveryFeePaise: 0 });
+
+    // State machine
+    expect(isValidOnlineOrderTransition("RECEIVED", "PAYMENT_PENDING")).toBe(true);
+    expect(isValidOnlineOrderTransition("PAYMENT_CONFIRMED", "ACCEPTED")).toBe(true);
+    expect(isValidOnlineOrderTransition("DELIVERED", "PREPARING")).toBe(false);
+
+    // Online order profitability (Contribution Margin != Net Profit)
+    const prof = calculateOnlineOrderProfitability({
+      grossItemSalesPaise: 100000n, // ₹1,000
+      discountsPaise: 10000n, // ₹100 -> Net Sales ₹900
+      gstCollectedPaise: 4500n,
+      platformCommissionPaise: 20000n, // ₹200 (Swiggy/Zomato)
+      gatewayFeePaise: 2000n, // ₹20
+      packagingCostPaise: 3000n, // ₹30
+      deliveryCostPaise: 4000n, // ₹40
+      refundsPaise: 0n,
+    });
+    expect(prof.netSalesExclTaxPaise).toBe(90000n);
+    expect(prof.totalChannelCostsPaise).toBe(29000n);
+    expect(prof.contributionMarginPaise).toBe(61000n); // ₹610
+    expect(prof.contributionMarginBps).toBe(6778); // 67.78%
   });
 });

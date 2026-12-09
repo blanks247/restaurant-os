@@ -124,6 +124,10 @@ export class DuplicateRecipeDto {
 }
 
 export class BulkUpsertRecipesDto {
+  @IsOptional()
+  @IsString()
+  fileName?: string;
+
   @IsArray()
   @ArrayMinSize(1)
   @ValidateNested({ each: true })

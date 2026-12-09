@@ -52,6 +52,12 @@ export class RecipesController {
     return { data: await this.recipesService.bulkUpsertRecipes(req.user!, dto) };
   }
 
+  @Get("recipes/import-history")
+  @RequirePermissions(PERMISSIONS.RECIPE_STEPS_READ)
+  async listImportHistory(@Req() req: TenantAuthenticatedRequest) {
+    return { data: await this.recipesService.listImportHistory(req.user!) };
+  }
+
   @Post("recipes/:recipeId/duplicate")
   @RequirePermissions(PERMISSIONS.RECIPE_WRITE)
   async duplicateRecipe(
