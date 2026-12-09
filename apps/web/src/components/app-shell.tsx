@@ -9,6 +9,8 @@ import { LanguageSwitcher, useLocale } from "./locale-provider";
 const NAV_ITEMS = [
   { href: "/pos", key: "nav.pos" },
   { href: "/kds", key: "nav.kds" },
+  { href: "/online-orders", key: "online.navOnlineOrders" },
+  { href: "/integrations", key: "online.navIntegrations" },
   { href: "/shifts", key: "nav.shifts" },
   { href: "/menu", key: "nav.menu" },
   { href: "/inventory", key: "nav.inventory" },

@@ -9,7 +9,7 @@ import {
 import { AppShell } from "../../components/app-shell";
 import { useLocale } from "../../components/locale-provider";
 import { Phase6Nav } from "../../components/phase6-nav";
-import { apiRequest, ensureActiveOutletId } from "../../lib/api";
+import { API_BASE, apiRequest, ensureActiveOutletId, getSessionToken } from "../../lib/api";
 
 interface PoRow {
   id: string;
@@ -115,6 +115,36 @@ export default function PurchaseOrdersPage() {
       await load(outletId);
     } catch (err) {
       setError(err instanceof Error ? err.message : `PO ${action} failed`);
+    }
+  }
+
+  async function handleDownloadPdf(poId: string, poNumber: string) {
+    setError("");
+    try {
+      const token = getSessionToken();
+      const res = await fetch(`${API_BASE}/api/v1/purchase-orders/${poId}/pdf`, {
+        method: "GET",
+        credentials: "include",
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(outletId ? { "X-Outlet-Id": outletId } : {}),
+        },
+      });
+      if (!res.ok) {
+        throw new Error(`PDF generation failed (${res.status})`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${poNumber}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setNotice(`Downloaded GST PDF for ${poNumber}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to download GST PO PDF");
     }
   }
 
@@ -233,7 +263,14 @@ export default function PurchaseOrdersPage() {
                     ))}
                   </div>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadPdf(po.id, po.poNumber)}
+                    className="rounded-lg border border-brand px-3 py-1.5 text-xs font-semibold text-brand hover:bg-brand/5"
+                  >
+                    {t("procurement.downloadGstPdf")}
+                  </button>
                   {po.status === "DRAFT" && (
                     <button
                       type="button"

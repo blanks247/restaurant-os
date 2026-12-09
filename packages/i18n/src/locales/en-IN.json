@@ -228,6 +228,37 @@
     "estimatedCost": "Estimated Cost",
     "preferredSupplier": "Preferred Supplier",
     "reorderDisclaimer": "Estimates are based on current stock, pending POs, par levels, lead times, and recent consumption — not guaranteed demand predictions.",
-    "emptyState": "No records found yet."
+    "emptyState": "No records found yet.",
+    "downloadGstPdf": "Download GST PDF"
+  },
+  "online": {
+    "navOnlineOrders": "Online Orders",
+    "navIntegrations": "Integrations",
+    "title": "Online Ordering & Delivery",
+    "tabOrders": "Live Orders",
+    "tabStorefront": "Storefront & Zones",
+    "tabQr": "Table QR",
+    "tabProfitability": "Online Profitability",
+    "placeOrder": "Place Order",
+    "delivery": "Delivery",
+    "pickup": "Pickup",
+    "takeaway": "Takeaway",
+    "guestCheckout": "Guest Checkout",
+    "customerLogin": "Customer Sign In",
+    "applyCoupon": "Coupon Code",
+    "trackOrder": "Live Order Status",
+    "outOfStock": "Out of Stock",
+    "qrTableTitle": "Table QR Menu",
+    "noLoginRequired": "No login required — orders go straight to the kitchen",
+    "regenerateQr": "Regenerate QR",
+    "revokeQr": "Revoke QR",
+    "integrationsTitle": "Ordering Channels, Payments & WhatsApp",
+    "bulkImportTitle": "Bulk Recipe CSV Import",
+    "bulkImportDrop": "Drop a CSV file here or select a file (columns: product_name, ingredient_sku, quantity, unit, wastage_pct)",
+    "recipeBulkImportTitle": "Bulk Recipe CSV/Excel Import",
+    "recipeBulkImportHint": "Drag and drop a CSV/TSV file, map columns, validate ingredients & units, and confirm import.",
+    "dropCsvHere": "Drag & drop CSV/TSV file here, or choose a file below",
+    "confirmBulkImport": "Confirm & Import Valid Recipes",
+    "importHistory": "Recent Recipe Import History"
   }
 }

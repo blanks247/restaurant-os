@@ -46,15 +46,87 @@ interface RecipeRow {
   }>;
 }
 
+interface ImportHistoryRow {
+  id: string;
+  fileName: string;
+  totalRows: number;
+  importedRows: number;
+  failedRows: number;
+  createdAt: string;
+}
+
+interface ParsedCsvRow {
+  rowNum: number;
+  raw: Record<string, string>;
+  productId?: string;
+  productLabel: string;
+  itemId?: string;
+  skuLabel: string;
+  quantity: number;
+  unit: string;
+  convertedQtyMicro: bigint;
+  wastagePct: number;
+  packagingScope: string;
+  errors: string[];
+}
+
+function parseCsvText(text: string): { headers: string[]; rows: Record<string, string>[] } {
+  const lines = text
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return { headers: [], rows: [] };
+  const sep = lines[0].includes("\t") ? "\t" : ",";
+  const headers = lines[0].split(sep).map((h) => h.replace(/^"|"$/g, "").trim());
+  const rows = lines.slice(1).map((line) => {
+    const cols = line.split(sep).map((c) => c.replace(/^"|"$/g, "").trim());
+    const obj: Record<string, string> = {};
+    headers.forEach((h, i) => {
+      obj[h] = cols[i] ?? "";
+    });
+    return obj;
+  });
+  return { headers, rows };
+}
+
+function convertUnitFactor(fromUnit: string, baseUnit: string): number | null {
+  const f = fromUnit.trim().toUpperCase();
+  const b = baseUnit.trim().toUpperCase();
+  if (!f || f === b) return 1;
+  if (f === "KG" && (b === "GRAM" || b === "G")) return 1000;
+  if ((f === "G" || f === "GRAM") && b === "KG") return 0.001;
+  if ((f === "L" || f === "LITER" || f === "LITRE") && b === "ML") return 1000;
+  if (f === "ML" && (b === "L" || b === "LITER" || b === "LITRE")) return 0.001;
+  if ((f === "PCS" || f === "PIECE" || f === "UNIT") && (b === "PIECE" || b === "PCS" || b === "UNIT")) return 1;
+  return null;
+}
+
 export default function RecipesPage() {
   const { locale, t } = useLocale();
   const [outletId, setOutletId] = useState("");
   const [products, setProducts] = useState<ProductOption[]>([]);
   const [invItems, setInvItems] = useState<InvOption[]>([]);
   const [recipes, setRecipes] = useState<RecipeRow[]>([]);
+  const [importHistory, setImportHistory] = useState<ImportHistoryRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+
+  // Bulk CSV Import state
+  const [csvFileName, setCsvFileName] = useState("");
+  const [csvHeaders, setCsvHeaders] = useState<string[]>([]);
+  const [csvRawRows, setCsvRawRows] = useState<Record<string, string>[]>([]);
+  const [colMap, setColMap] = useState({
+    product: "",
+    sku: "",
+    quantity: "",
+    unit: "",
+    wastagePct: "",
+    packagingScope: "",
+  });
+  const [importing, setImporting] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
 
   // Builder state
   const [productId, setProductId] = useState("");
@@ -72,14 +144,18 @@ export default function RecipesPage() {
   const loadData = useCallback(async (oid: string) => {
     setError("");
     try {
-      const [recRes, invRes, snapRes] = await Promise.all([
+      const [recRes, invRes, snapRes, histRes] = await Promise.all([
         apiRequest<{ recipes: RecipeRow[] }>("/api/v1/recipes"),
         apiRequest<{ items: InvOption[] }>(`/api/v1/inventory/items?outletId=${oid}`),
         apiRequest<{ products?: ProductOption[]; snapshot?: { products?: ProductOption[] } }>(
           `/api/v1/pos/catalog-snapshot?outletId=${oid}`,
         ),
+        apiRequest<{ batches: ImportHistoryRow[] }>("/api/v1/recipes/import-history").catch(() => ({
+          batches: [],
+        })),
       ]);
       setRecipes(recRes.recipes);
+      setImportHistory(histRes.batches ?? []);
       setInvItems(invRes.items);
       const prods = snapRes.products ?? snapRes.snapshot?.products ?? [];
       setProducts(prods);
@@ -140,6 +216,178 @@ export default function RecipesPage() {
       await loadData(outletId);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save recipe");
+    }
+  }
+
+  function loadCsvContent(fileName: string, text: string) {
+    const parsed = parseCsvText(text);
+    setCsvFileName(fileName);
+    setCsvHeaders(parsed.headers);
+    setCsvRawRows(parsed.rows);
+    const findCol = (patterns: string[]) =>
+      parsed.headers.find((h) => patterns.some((p) => h.toLowerCase().includes(p))) ?? "";
+    setColMap({
+      product: findCol(["product", "dish", "item_name", "menu"]),
+      sku: findCol(["sku", "ingredient", "material"]),
+      quantity: findCol(["qty", "quantity", "amount"]),
+      unit: findCol(["unit", "uom"]),
+      wastagePct: findCol(["wastage", "buffer", "loss"]),
+      packagingScope: findCol(["packaging", "scope"]),
+    });
+  }
+
+  function handleCsvFile(file: File) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      loadCsvContent(file.name, String(reader.result ?? ""));
+    };
+    reader.readAsText(file);
+  }
+
+  function handleLoadSampleCsv() {
+    const pName = products[0] ? localName(products[0].nameI18n) : "Filter Coffee";
+    const sku = invItems[0]?.sku ?? "ING-001";
+    const unit = invItems[0]?.baseUnit ?? "GRAM";
+    const sample = [
+      "product_name,ingredient_sku,quantity,unit,wastage_pct,packaging_scope",
+      `${pName},${sku},25,${unit},5,NONE`,
+    ].join("\n");
+    loadCsvContent("sample-recipes.csv", sample);
+  }
+
+  const previewRows: ParsedCsvRow[] = React.useMemo(() => {
+    const seenPairs = new Set<string>();
+    return csvRawRows.map((raw, idx) => {
+      const errors: string[] = [];
+      const pVal = (colMap.product ? raw[colMap.product] : "")?.trim() ?? "";
+      const sVal = (colMap.sku ? raw[colMap.sku] : "")?.trim() ?? "";
+      const qVal = Number((colMap.quantity ? raw[colMap.quantity] : "")?.trim() ?? "");
+      const uVal = (colMap.unit ? raw[colMap.unit] : "")?.trim() ?? "";
+      const wVal = Number((colMap.wastagePct ? raw[colMap.wastagePct] : "0")?.trim() || "0");
+      const scopeVal = ((colMap.packagingScope ? raw[colMap.packagingScope] : "")?.trim() || "NONE").toUpperCase();
+
+      const matchedProd = products.find(
+        (p) =>
+          p.id === pVal ||
+          Object.values(p.nameI18n).some((n) => n.toLowerCase() === pVal.toLowerCase()),
+      );
+      if (!matchedProd) errors.push(`Unknown product "${pVal}"`);
+
+      const matchedInv = invItems.find(
+        (i) =>
+          i.id === sVal ||
+          i.sku.toLowerCase() === sVal.toLowerCase() ||
+          Object.values(i.nameI18n).some((n) => n.toLowerCase() === sVal.toLowerCase()),
+      );
+      if (!matchedInv) errors.push(`Unknown ingredient SKU "${sVal}"`);
+
+      if (!Number.isFinite(qVal) || qVal <= 0) errors.push("Quantity must be > 0");
+
+      let convertedQtyMicro = 0n;
+      if (matchedInv && Number.isFinite(qVal) && qVal > 0) {
+        const factor = convertUnitFactor(uVal || matchedInv.baseUnit, matchedInv.baseUnit);
+        if (factor === null) {
+          errors.push(`Incompatible unit "${uVal}" for base unit "${matchedInv.baseUnit}"`);
+        } else {
+          convertedQtyMicro = quantityToMicroUnits(qVal * factor, 1);
+        }
+      }
+
+      if (!["NONE", "TAKEAWAY_DELIVERY_PICKUP", "DINE_IN_ONLY", "ALL_ORDERS"].includes(scopeVal)) {
+        errors.push(`Invalid packaging scope "${scopeVal}"`);
+      }
+
+      if (matchedProd && matchedInv) {
+        const pairKey = `${matchedProd.id}:${matchedInv.id}:${scopeVal}`;
+        if (seenPairs.has(pairKey)) {
+          errors.push("Duplicate product + ingredient row in batch");
+        }
+        seenPairs.add(pairKey);
+      }
+
+      return {
+        rowNum: idx + 2,
+        raw,
+        productId: matchedProd?.id,
+        productLabel: matchedProd ? localName(matchedProd.nameI18n) : pVal,
+        itemId: matchedInv?.id,
+        skuLabel: matchedInv ? `${matchedInv.sku} (${matchedInv.baseUnit})` : sVal,
+        quantity: qVal,
+        unit: uVal || matchedInv?.baseUnit || "",
+        convertedQtyMicro,
+        wastagePct: Number.isFinite(wVal) ? wVal : 0,
+        packagingScope: scopeVal,
+        errors,
+      };
+    });
+  }, [csvRawRows, colMap, products, invItems, locale]);
+
+  async function handleConfirmBulkImport() {
+    if (!outletId || previewRows.length === 0) return;
+    const validRows = previewRows.filter((r) => r.errors.length === 0 && r.productId && r.itemId);
+    if (validRows.length === 0) {
+      setError("No valid rows to import. Fix validation errors before confirming.");
+      return;
+    }
+    setImporting(true);
+    setError("");
+    try {
+      const grouped = new Map<
+        string,
+        {
+          productId: string;
+          outletId: string;
+          nameI18n: Record<string, string>;
+          yieldServings: number;
+          laborCostPaise: string;
+          maxFoodCostBps: number;
+          ingredients: Array<{
+            itemId: string;
+            quantityMicro: string;
+            wastageBufferBps: number;
+            packagingScope: string;
+          }>;
+        }
+      >();
+      for (const r of validRows) {
+        const prod = products.find((p) => p.id === r.productId);
+        if (!grouped.has(r.productId!)) {
+          grouped.set(r.productId!, {
+            productId: r.productId!,
+            outletId,
+            nameI18n: prod?.nameI18n ?? { "en-IN": r.productLabel },
+            yieldServings: 1,
+            laborCostPaise: "0",
+            maxFoodCostBps: 3500,
+            ingredients: [],
+          });
+        }
+        grouped.get(r.productId!)!.ingredients.push({
+          itemId: r.itemId!,
+          quantityMicro: r.convertedQtyMicro.toString(),
+          wastageBufferBps: Math.round(r.wastagePct * 100),
+          packagingScope: r.packagingScope,
+        });
+      }
+
+      const res = await apiRequest<{ count: number; failedCount: number }>("/api/v1/recipes/bulk", {
+        method: "POST",
+        body: {
+          fileName: csvFileName || "bulk-import.csv",
+          recipes: Array.from(grouped.values()),
+        },
+      });
+      setNotice(
+        `Bulk import completed: ${res.count} recipe(s) imported, ${res.failedCount} failed.`,
+      );
+      setCsvRawRows([]);
+      setCsvHeaders([]);
+      setCsvFileName("");
+      await loadData(outletId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Bulk import failed");
+    } finally {
+      setImporting(false);
     }
   }
 
@@ -322,6 +570,163 @@ export default function RecipesPage() {
             {t("recipes.createRecipe")}
           </button>
         </form>
+
+        {/* Bulk CSV/Excel Drag-and-Drop Recipe Import */}
+        <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                {t("online.recipeBulkImportTitle")}
+              </h2>
+              <p className="text-xs text-slate-500">
+                {t("online.recipeBulkImportHint")}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleLoadSampleCsv}
+              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Load Sample CSV
+            </button>
+          </div>
+
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragActive(true);
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragActive(false);
+              const file = e.dataTransfer.files?.[0];
+              if (file) handleCsvFile(file);
+            }}
+            className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-6 text-center transition ${
+              dragActive ? "border-brand bg-brand/5" : "border-slate-300 bg-slate-50"
+            }`}
+          >
+            <p className="text-sm font-medium text-slate-700">
+              {csvFileName ? `Loaded: ${csvFileName} (${csvRawRows.length} rows)` : t("online.dropCsvHere")}
+            </p>
+            <input
+              type="file"
+              accept=".csv,.tsv,.txt"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) handleCsvFile(file);
+              }}
+              className="mt-2 text-xs text-slate-600"
+            />
+          </div>
+
+          {csvHeaders.length > 0 && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-6">
+                {(
+                  [
+                    ["product", "Product Column"],
+                    ["sku", "Ingredient SKU"],
+                    ["quantity", "Quantity"],
+                    ["unit", "Unit"],
+                    ["wastagePct", "Wastage %"],
+                    ["packagingScope", "Packaging Scope"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <div key={key}>
+                    <label className="block text-[11px] font-semibold text-slate-600">{label}</label>
+                    <select
+                      value={colMap[key]}
+                      onChange={(e) => setColMap((prev) => ({ ...prev, [key]: e.target.value }))}
+                      className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-xs"
+                    >
+                      <option value="">-- Unmapped --</option>
+                      {csvHeaders.map((h) => (
+                        <option key={h} value={h}>
+                          {h}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ))}
+              </div>
+
+              <div className="overflow-x-auto rounded-lg border border-slate-200">
+                <table className="min-w-full divide-y divide-slate-200 text-xs">
+                  <thead className="bg-slate-50 text-left text-[11px] uppercase text-slate-500">
+                    <tr>
+                      <th className="px-3 py-2">Row</th>
+                      <th className="px-3 py-2">Product</th>
+                      <th className="px-3 py-2">Ingredient</th>
+                      <th className="px-3 py-2">Qty / Unit</th>
+                      <th className="px-3 py-2">Scope</th>
+                      <th className="px-3 py-2">Validation</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {previewRows.map((row) => (
+                      <tr key={row.rowNum} className={row.errors.length > 0 ? "bg-red-50/70" : ""}>
+                        <td className="px-3 py-2 font-mono">{row.rowNum}</td>
+                        <td className="px-3 py-2">{row.productLabel}</td>
+                        <td className="px-3 py-2">{row.skuLabel}</td>
+                        <td className="px-3 py-2">
+                          {Number.isFinite(row.quantity) ? row.quantity : "—"} {row.unit}
+                        </td>
+                        <td className="px-3 py-2">{row.packagingScope}</td>
+                        <td className="px-3 py-2">
+                          {row.errors.length === 0 ? (
+                            <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-semibold text-emerald-800">
+                              Valid
+                            </span>
+                          ) : (
+                            <span className="text-red-700">{row.errors.join("; ")}</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-slate-600">
+                  Valid rows: {previewRows.filter((r) => r.errors.length === 0).length} /{" "}
+                  {previewRows.length}
+                </span>
+                <button
+                  type="button"
+                  disabled={importing || previewRows.every((r) => r.errors.length > 0)}
+                  onClick={handleConfirmBulkImport}
+                  className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                >
+                  {importing ? "Importing..." : t("online.confirmBulkImport")}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {importHistory.length > 0 && (
+            <div className="space-y-1.5 border-t border-slate-100 pt-3">
+              <h3 className="text-xs font-semibold uppercase text-slate-500">
+                {t("online.importHistory")}
+              </h3>
+              <div className="space-y-1 text-xs">
+                {importHistory.slice(0, 5).map((b) => (
+                  <div
+                    key={b.id}
+                    className="flex flex-wrap items-center justify-between rounded bg-slate-50 px-3 py-1.5"
+                  >
+                    <span className="font-medium text-slate-800">{b.fileName}</span>
+                    <span className="text-slate-600">
+                      {b.importedRows}/{b.totalRows} imported ({b.failedRows} failed)
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
 
         {/* Active Recipes List */}
         <div className="space-y-3">

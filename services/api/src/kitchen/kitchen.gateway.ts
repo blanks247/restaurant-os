@@ -189,4 +189,19 @@ export class KitchenGateway implements OnGatewayConnection {
       isAvailable: payload.isAvailable,
     });
   }
+
+  emitOnlineOrderEvent(
+    tenantId: string,
+    outletId: string,
+    eventName: "online_order.created" | "online_order.updated",
+    onlineOrder: unknown,
+  ): void {
+    if (!this.server) return;
+    this.server.to(outletRoom(tenantId, outletId)).emit(eventName, {
+      eventId: generateUuidV7(),
+      serverTime: new Date().toISOString(),
+      outletId,
+      onlineOrder,
+    });
+  }
 }

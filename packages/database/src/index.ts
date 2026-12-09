@@ -87,4 +87,80 @@ export async function authResolveRefreshTokenTenant(
   };
 }
 
+export async function resolveStorefrontTenant(
+  prisma: PrismaClient,
+  slug: string,
+): Promise<{ tenantId: string; outletId: string; configId: string } | null> {
+  const rows = await prisma.$queryRaw<
+    Array<{ tenant_id: string; outlet_id: string; config_id: string }>
+  >`
+    SELECT tenant_id, outlet_id, config_id
+    FROM public.resolve_storefront_tenant(${slug})
+  `;
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    tenantId: row.tenant_id,
+    outletId: row.outlet_id,
+    configId: row.config_id,
+  };
+}
+
+export async function resolveTableQrTenant(
+  prisma: PrismaClient,
+  qrToken: string,
+): Promise<{ tenantId: string; outletId: string; tableId: string } | null> {
+  const rows = await prisma.$queryRaw<
+    Array<{ tenant_id: string; outlet_id: string; table_id: string }>
+  >`
+    SELECT tenant_id, outlet_id, table_id
+    FROM public.resolve_table_qr_tenant(${qrToken})
+  `;
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    tenantId: row.tenant_id,
+    outletId: row.outlet_id,
+    tableId: row.table_id,
+  };
+}
+
+export async function resolveOnlineOrderTrackingTenant(
+  prisma: PrismaClient,
+  trackingToken: string,
+): Promise<{ tenantId: string; outletId: string; onlineOrderId: string } | null> {
+  const rows = await prisma.$queryRaw<
+    Array<{ tenant_id: string; outlet_id: string; online_order_id: string }>
+  >`
+    SELECT tenant_id, outlet_id, online_order_id
+    FROM public.resolve_online_order_tracking_tenant(${trackingToken})
+  `;
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    tenantId: row.tenant_id,
+    outletId: row.outlet_id,
+    onlineOrderId: row.online_order_id,
+  };
+}
+
+export async function resolvePaymentGatewayOrderTenant(
+  prisma: PrismaClient,
+  gatewayOrderId: string,
+): Promise<{ tenantId: string; outletId: string; transactionId: string } | null> {
+  const rows = await prisma.$queryRaw<
+    Array<{ tenant_id: string; outlet_id: string; transaction_id: string }>
+  >`
+    SELECT tenant_id, outlet_id, transaction_id
+    FROM public.resolve_payment_gateway_order_tenant(${gatewayOrderId})
+  `;
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    tenantId: row.tenant_id,
+    outletId: row.outlet_id,
+    transactionId: row.transaction_id,
+  };
+}
+
 export { PrismaClient, Prisma };

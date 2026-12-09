@@ -3,6 +3,8 @@ import { PrismaClient } from "@restaurant-os/database";
 import { AuthController } from "./auth/auth.controller";
 import { AuthService } from "./auth/auth.service";
 import { HealthController } from "./health.controller";
+import { IntegrationsController } from "./integrations/integrations.controller";
+import { IntegrationsService } from "./integrations/integrations.service";
 import { InventoryController } from "./inventory/inventory.controller";
 import { InventoryService } from "./inventory/inventory.service";
 import { KitchenController } from "./kitchen/kitchen.controller";
@@ -12,11 +14,18 @@ import { MenuController } from "./menu/menu.controller";
 import { MenuService } from "./menu/menu.service";
 import { OnboardingController } from "./onboarding/onboarding.controller";
 import { OnboardingService } from "./onboarding/onboarding.service";
+import {
+  PublicOnlineOrderingController,
+  StaffOnlineOrderingController,
+} from "./online-ordering/online-ordering.controller";
+import { OnlineOrderingService } from "./online-ordering/online-ordering.service";
 import { OperationsController } from "./operations/operations.controller";
 import { OperationsService } from "./operations/operations.service";
+import { PaymentGatewayService } from "./payments/payment-gateway.service";
 import { PosBillingService } from "./pos/pos-billing.service";
 import { PosController } from "./pos/pos.controller";
 import { RegisterShiftService } from "./pos/register-shift.service";
+import { PoPdfService } from "./procurement/po-pdf.service";
 import { ProcurementController } from "./procurement/procurement.controller";
 import { ProcurementService } from "./procurement/procurement.service";
 import { RecipesController } from "./recipes/recipes.controller";
@@ -42,6 +51,9 @@ import { PermissionsGuard, TenantAuthGuard } from "./security/tenant-auth.guard"
     InventoryController,
     RecipesController,
     ProcurementController,
+    PublicOnlineOrderingController,
+    StaffOnlineOrderingController,
+    IntegrationsController,
   ],
   providers: [
     {
@@ -65,7 +77,11 @@ import { PermissionsGuard, TenantAuthGuard } from "./security/tenant-auth.guard"
     KitchenService,
     InventoryService,
     RecipesService,
+    PoPdfService,
     ProcurementService,
+    PaymentGatewayService,
+    IntegrationsService,
+    OnlineOrderingService,
   ],
 })
 export class AppModule {}
