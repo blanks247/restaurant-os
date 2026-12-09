@@ -121,5 +121,17 @@
     "startPreparing": "Start Preparing",
     "markReady": "Mark Ready",
     "cancelled": "Cancelled"
+  },
+  "sync": {
+    "queueTitle": "Offline Sync Queue",
+    "syncNow": "Sync Now",
+    "offlineModeBanner": "Offline Mode Active — Bills are saved locally and will sync automatically when internet returns.",
+    "offlineReceiptBadge": "OFFLINE RECEIPT · PENDING SYNC",
+    "emptyQueue": "All bills are synced with the server.",
+    "pending": "Pending Sync",
+    "synced": "Synced",
+    "failed": "Retry Scheduled",
+    "conflict": "Needs Manager Review",
+    "terminalLabel": "Terminal"
   }
 }

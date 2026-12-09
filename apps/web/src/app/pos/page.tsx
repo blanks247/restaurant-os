@@ -1,7 +1,13 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { generateUuidV7 } from "@restaurant-os/offline";
+import {
+  DexieOutboxAdapter,
+  OfflineOutboxManager,
+  generateUuidV7,
+  type OutboxRecord,
+  type SyncPushResultItem,
+} from "@restaurant-os/offline";
 import {
   calculateGst,
   calculateRoundOffPaise,
@@ -86,12 +92,25 @@ interface FinalizedReceipt {
   status: string;
   billId: string;
   paidRupees: number;
+  isOfflineReceipt?: boolean;
   taxBreakdown: Array<{ name: string; ratePct: number; amountRupees: number }>;
 }
 
 export default function PosPage() {
   const { t, locale } = useLocale();
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const outbox = useMemo(
+    () => new OfflineOutboxManager(new DexieOutboxAdapter()),
+    [],
+  );
+
+  const [isOnline, setIsOnline] = useState(true);
+  const [terminalCode, setTerminalCode] = useState("");
+  const [outboxItems, setOutboxItems] = useState<OutboxRecord[]>([]);
+  const [syncDrawerOpen, setSyncDrawerOpen] = useState(false);
+  const [syncingNow, setSyncingNow] = useState(false);
+  const [offlineCheckoutRef, setOfflineCheckoutRef] = useState<string | null>(null);
+  const [cartRestored, setCartRestored] = useState(false);
 
   const [catalog, setCatalog] = useState<CatalogSnapshot | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
@@ -139,33 +158,172 @@ export default function PosPage() {
     }
   }
 
+  async function refreshOutboxView() {
+    try {
+      const items = await outbox.listOutbox();
+      setOutboxItems(items);
+    } catch {
+      // ignore IndexedDB errors in non-browser SSR
+    }
+  }
+
+  async function runSyncNow(forceRetry = false) {
+    if (typeof navigator !== "undefined" && !navigator.onLine) return;
+    const outletId = getActiveOutletId();
+    if (!outletId) return;
+
+    setSyncingNow(true);
+    try {
+      if (forceRetry) {
+        await outbox.resetFailedBackoff();
+      }
+      const tCode = terminalCode || (await outbox.getOrCreateTerminalCode());
+      const res = await outbox.syncDueEvents(async (events) => {
+        const pushRes = await apiRequest<{ results: SyncPushResultItem[] }>(
+          "/api/v1/sync/push",
+          {
+            method: "POST",
+            locale,
+            outletId,
+            body: { terminalCode: tCode, outletId, events },
+          },
+        );
+        return pushRes.results;
+      });
+      await refreshOutboxView();
+      setIsOnline(true);
+      if (res.synced > 0 || res.conflicts > 0) {
+        setFeedback(
+          `Sync complete: ${res.synced} synced${res.conflicts > 0 ? `, ${res.conflicts} flagged for review` : ""}${res.failed > 0 ? `, ${res.failed} retry scheduled` : ""}.`,
+        );
+      }
+    } catch {
+      await refreshOutboxView();
+    } finally {
+      setSyncingNow(false);
+    }
+  }
+
+  useEffect(() => {
+    setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+    const onOnline = () => {
+      setIsOnline(true);
+      runSyncNow(false);
+    };
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+
+    const interval = window.setInterval(() => {
+      if (navigator.onLine) runSyncNow(false);
+    }, 30_000);
+
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      window.clearInterval(interval);
+    };
+  }, [terminalCode]);
+
   useEffect(() => {
     async function loadCatalogAndShift() {
+      const tCode = await outbox.getOrCreateTerminalCode().catch(() => "T-LOCAL");
+      setTerminalCode(tCode);
+      await refreshOutboxView();
+
+      const cachedOutletId = getActiveOutletId();
+      // 1. Load cached catalog & crash-saved draft cart from Dexie immediately (<50ms)
+      if (cachedOutletId) {
+        const cachedCat = await outbox
+          .loadCatalogSnapshot<CatalogSnapshot>(cachedOutletId)
+          .catch(() => undefined);
+        if (cachedCat?.data) {
+          setCatalog(cachedCat.data);
+          if (cachedCat.data.tables.length > 0 && !selectedTableId) {
+            setSelectedTableId(cachedCat.data.tables[0].id);
+          }
+        }
+        const savedDraft = await outbox
+          .loadDraftCart<{
+            cart: CartLine[];
+            orderType: "DINE_IN" | "TAKEAWAY" | "DELIVERY" | "PICKUP";
+            discountRupees: string;
+            discountReason: string;
+          }>(cachedOutletId)
+          .catch(() => undefined);
+        if (savedDraft?.data?.cart?.length) {
+          setCart(savedDraft.data.cart);
+          setOrderType(savedDraft.data.orderType ?? "DINE_IN");
+          setDiscountRupees(savedDraft.data.discountRupees ?? "0");
+          setDiscountReason(savedDraft.data.discountReason ?? "");
+        }
+        setCartRestored(true);
+      }
+
+      // 2. Refresh from server when online and persist updated snapshot to Dexie
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        setCartRestored(true);
+        return;
+      }
+
       const outletId = await ensureActiveOutletId();
-      if (!outletId) return;
+      if (!outletId) {
+        setCartRestored(true);
+        return;
+      }
       try {
-        const [snap, shifts] = await Promise.all([
-          apiRequest<CatalogSnapshot>(`/api/v1/pos/catalog-snapshot?outletId=${outletId}`, {
-            locale,
-          }),
+        const [pullRes, shifts] = await Promise.all([
+          apiRequest<{
+            etag: string;
+            catalogChanged: boolean;
+            catalog: CatalogSnapshot | null;
+          }>(`/api/v1/sync/pull?outletId=${outletId}`, { locale }),
           apiRequest<Array<{ id: string; status: string }>>(
             `/api/v1/shifts?outletId=${outletId}`,
             { locale },
           ).catch(() => []),
         ]);
-        setCatalog(snap);
-        if (snap.tables.length > 0 && !selectedTableId) {
-          setSelectedTableId(snap.tables[0].id);
+
+        if (pullRes.catalog) {
+          setCatalog(pullRes.catalog);
+          await outbox.saveCatalogSnapshot(outletId, pullRes.etag, pullRes.catalog);
+          if (pullRes.catalog.tables.length > 0 && !selectedTableId) {
+            setSelectedTableId(pullRes.catalog.tables[0].id);
+          }
         }
         const openShift = shifts.find((s) => s.status === "OPEN");
         setActiveShiftId(openShift?.id ?? null);
         await refreshOpenOrders(outletId);
+        await runSyncNow(false);
       } catch (err) {
-        setFeedback(err instanceof Error ? err.message : "Failed to load POS catalog.");
+        if (!catalog) {
+          setFeedback(err instanceof Error ? err.message : "Using local offline catalog.");
+        }
+      } finally {
+        setCartRestored(true);
       }
     }
     loadCatalogAndShift();
   }, []);
+
+  // Crash-safe draft cart persistence to Dexie IndexedDB
+  useEffect(() => {
+    if (!cartRestored) return;
+    const outletId = getActiveOutletId();
+    if (!outletId) return;
+    if (cart.length === 0) {
+      outbox.clearDraftCart(outletId).catch(() => undefined);
+    } else {
+      outbox
+        .saveDraftCart(outletId, {
+          cart,
+          orderType,
+          discountRupees,
+          discountReason,
+        })
+        .catch(() => undefined);
+    }
+  }, [cart, orderType, discountRupees, discountReason, cartRestored]);
 
   // Keyboard shortcuts: F2 search, F9 collect payment, Esc close modal
   useEffect(() => {
@@ -402,9 +560,35 @@ export default function PosPage() {
     }
   }
 
+  async function startOfflineCheckout() {
+    const { offlineRef } = await outbox.allocateOfflineRef();
+    setOfflineCheckoutRef(offlineRef);
+    setReceipt({
+      billId: offlineRef,
+      invoiceNumber: offlineRef,
+      subtotalRupees: totals.subtotalRupees,
+      discountRupees: totals.discountRupees,
+      taxTotalRupees: totals.taxTotalRupees,
+      roundOffRupees: totals.roundOffRupees,
+      grandTotalRupees: totals.grandTotalRupees,
+      status: "UNPAID",
+      paidRupees: 0,
+      isOfflineReceipt: true,
+      taxBreakdown: [],
+    });
+    setPayAmount(totals.grandTotalRupees.toFixed(2));
+    setPaymentModalOpen(true);
+  }
+
   async function openPaymentFlow() {
     if (cart.length === 0) return;
     setFeedback(null);
+
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      await startOfflineCheckout();
+      return;
+    }
+
     setBusy(true);
     try {
       const outletId = await ensureActiveOutletId();
@@ -451,6 +635,7 @@ export default function PosPage() {
         },
       });
 
+      setOfflineCheckoutRef(null);
       setResumedOrderId(null);
       await refreshOpenOrders(outletId);
 
@@ -464,12 +649,19 @@ export default function PosPage() {
         grandTotalRupees: billRes.bill.grandTotalRupees,
         status: billRes.bill.status,
         paidRupees: 0,
+        isOfflineReceipt: false,
         taxBreakdown: billRes.bill.taxBreakdown ?? [],
       });
       setPayAmount(billRes.bill.grandTotalRupees.toFixed(2));
       setPaymentModalOpen(true);
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : "Failed to finalize bill.");
+      // Network drop fallback -> switch seamlessly into offline billing without losing cart
+      if (err instanceof TypeError) {
+        setIsOnline(false);
+        await startOfflineCheckout();
+      } else {
+        setFeedback(err instanceof Error ? err.message : "Failed to finalize bill.");
+      }
     } finally {
       setBusy(false);
     }
@@ -481,6 +673,61 @@ export default function PosPage() {
     setBusy(true);
     setFeedback(null);
     try {
+      // OFFLINE BILLING PATH: enqueue atomic OFFLINE_BILL_COMPLETED in Dexie outbox
+      if (receipt.isOfflineReceipt && offlineCheckoutRef) {
+        const outletId = getActiveOutletId();
+        const tCode = terminalCode || (await outbox.getOrCreateTerminalCode());
+        const verificationStatus =
+          payMethod === "CASH"
+            ? "MANUAL_CONFIRMED"
+            : upiConfirmed
+              ? "MANUAL_CONFIRMED"
+              : "OFFLINE_RECORDED";
+
+        await outbox.enqueue({
+          terminalCode: tCode,
+          outletId,
+          eventType: "OFFLINE_BILL_COMPLETED",
+          payload: {
+            offlineRef: offlineCheckoutRef,
+            orderType,
+            tableId: orderType === "DINE_IN" && selectedTableId ? selectedTableId : undefined,
+            shiftId: activeShiftId ?? undefined,
+            discountRupees: Number(discountRupees) || 0,
+            discountReason: discountReason.trim() || undefined,
+            items: cart.map((l) => ({
+              productId: l.product.id,
+              productName: l.product.nameI18n["en-IN"] ?? Object.values(l.product.nameI18n)[0],
+              quantity: l.quantity,
+              unitPricePaise: l.product.effectivePricePaise,
+              kitchenNotes: l.notes || undefined,
+            })),
+            payments: [
+              {
+                idempotencyKey: generateUuidV7(),
+                method: payMethod,
+                amountRupees: Number(payAmount),
+                verificationStatus,
+                referenceNumber: payRef.trim() || undefined,
+              },
+            ],
+          },
+        });
+
+        setReceipt({
+          ...receipt,
+          status: verificationStatus === "MANUAL_CONFIRMED" ? "PAID" : "UNPAID",
+          paidRupees: verificationStatus === "MANUAL_CONFIRMED" ? Number(payAmount) : 0,
+        });
+        setCart([]);
+        setDiscountRupees("0");
+        setDiscountReason("");
+        setOfflineCheckoutRef(null);
+        await outbox.clearDraftCart(outletId);
+        await refreshOutboxView();
+        setFeedback(`Offline bill ${offlineCheckoutRef} saved to local queue.`);
+        return;
+      }
       const verificationStatus =
         payMethod === "CASH"
           ? "MANUAL_CONFIRMED"
@@ -543,8 +790,21 @@ export default function PosPage() {
     }
   }
 
+  const pendingSyncCount = outboxItems.filter(
+    (i) => i.status === "PENDING" || i.status === "FAILED" || i.status === "CONFLICT",
+  ).length;
+
   return (
     <AppShell>
+      {!isOnline && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900">
+          <span>{t("sync.offlineModeBanner")}</span>
+          <span className="font-mono font-bold">
+            {t("sync.terminalLabel")}: {terminalCode}
+          </span>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* LEFT: Menu Search, Categories & Product Tiles */}
         <section className="space-y-4 lg:col-span-7">
@@ -672,6 +932,20 @@ export default function PosPage() {
               {t("pos.currentOrder")} ({cart.reduce((s, l) => s + l.quantity, 0)})
             </h2>
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  refreshOutboxView();
+                  setSyncDrawerOpen(true);
+                }}
+                className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${
+                  pendingSyncCount > 0
+                    ? "border-amber-300 bg-amber-50 text-amber-900"
+                    : "border-slate-200 bg-slate-50 text-slate-700"
+                }`}
+              >
+                {t("sync.queueTitle")} ({pendingSyncCount})
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -820,6 +1094,94 @@ export default function PosPage() {
           </div>
         </aside>
       </div>
+
+      {/* Offline Sync Queue Modal */}
+      {syncDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  {t("sync.queueTitle")}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {t("sync.terminalLabel")}: <span className="font-mono">{terminalCode}</span>
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={syncingNow}
+                  onClick={() => runSyncNow(true)}
+                  className="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
+                >
+                  {syncingNow ? "..." : t("sync.syncNow")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSyncDrawerOpen(false)}
+                  className="rounded-lg px-2 py-1 text-sm text-slate-500 hover:bg-slate-100"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            {outboxItems.length === 0 ? (
+              <p className="py-8 text-center text-sm text-slate-500">
+                {t("sync.emptyQueue")}
+              </p>
+            ) : (
+              <div className="mt-4 space-y-2.5">
+                {outboxItems.map((item) => {
+                  const offlineRef = String(
+                    (item.payload as Record<string, unknown>).offlineRef ?? item.idempotencyKey.slice(0, 8),
+                  );
+                  return (
+                    <div
+                      key={item.idempotencyKey}
+                      className="rounded-xl border border-slate-200 p-3 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-bold text-slate-900">
+                          {offlineRef}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 font-semibold ${
+                            item.status === "SYNCED"
+                              ? "bg-green-50 text-green-700"
+                              : item.status === "CONFLICT"
+                                ? "bg-amber-100 text-amber-900"
+                                : item.status === "FAILED"
+                                  ? "bg-red-50 text-red-700"
+                                  : "bg-blue-50 text-blue-700"
+                          }`}
+                        >
+                          {item.status === "SYNCED"
+                            ? t("sync.synced")
+                            : item.status === "CONFLICT"
+                              ? t("sync.conflict")
+                              : item.status === "FAILED"
+                                ? t("sync.failed")
+                                : t("sync.pending")}
+                        </span>
+                      </div>
+                      {item.serverInvoiceNumber && (
+                        <div className="mt-1 text-green-700">
+                          GST Invoice: <span className="font-mono">{item.serverInvoiceNumber}</span>
+                        </div>
+                      )}
+                      {item.lastError && (
+                        <div className="mt-1 text-red-600">{item.lastError}</div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Held / Open Orders Drawer (Resume, Split & Merge Bills) */}
       {ordersDrawerOpen && (
@@ -1057,7 +1419,11 @@ export default function PosPage() {
               </form>
             ) : (
               <div className="mt-4 space-y-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 font-mono text-xs">
-                <div className="text-center font-bold">TAX INVOICE (80mm Preview)</div>
+                <div className="text-center font-bold">
+                  {receipt.isOfflineReceipt
+                    ? t("sync.offlineReceiptBadge")
+                    : "TAX INVOICE (80mm Preview)"}
+                </div>
                 <div className="flex justify-between">
                   <span>Invoice:</span>
                   <span>{receipt.invoiceNumber}</span>

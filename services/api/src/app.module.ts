@@ -12,6 +12,8 @@ import { OperationsService } from "./operations/operations.service";
 import { PosBillingService } from "./pos/pos-billing.service";
 import { PosController } from "./pos/pos.controller";
 import { RegisterShiftService } from "./pos/register-shift.service";
+import { SyncController } from "./sync/sync.controller";
+import { SyncService } from "./sync/sync.service";
 import { AuditLogService } from "./security/audit-log.service";
 import { CsrfGuard } from "./security/csrf.guard";
 import { RateLimiterService } from "./security/rate-limiter.service";
@@ -26,6 +28,7 @@ import { PermissionsGuard, TenantAuthGuard } from "./security/tenant-auth.guard"
     OperationsController,
     MenuController,
     PosController,
+    SyncController,
   ],
   providers: [
     {
@@ -44,6 +47,7 @@ import { PermissionsGuard, TenantAuthGuard } from "./security/tenant-auth.guard"
     MenuService,
     RegisterShiftService,
     PosBillingService,
+    SyncService,
   ],
 })
 export class AppModule {}

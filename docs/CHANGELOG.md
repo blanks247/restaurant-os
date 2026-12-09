@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Added — Phase 5 Milestone 5.3 (Offline-First POS Billing, Crash-Safe Carts & Multi-Terminal Sync Engine)
+- Upgraded `@restaurant-os/offline` (`RestaurantOsDexieDb` v2) with local catalog snapshot caching (`ETag`), crash-safe `draftCarts` persistence, collision-free terminal code generation (`T-XXXX`) and monotonic offline bill numbering (`T-XXXX-OFF-0001`), and `resetFailedBackoff()` retry controls.
+- Implemented `SyncService` & `SyncController` (`POST /api/v1/sync/push`, `GET /api/v1/sync/pull`) with UUIDv7 idempotency deduplication (`idempotency_keys`), atomic concurrency-safe GST invoice allocation across simultaneous terminals, strict offline payment safety (unverified UPI/Card remains `OFFLINE_RECORDED`/`UNPAID`), conflict preservation (`CONFLICT_FLAGGED` + `SYNC_CONFLICT_FLAGGED` audit log), and `ETag`-optimized pull updates.
+- Wired offline catalog caching, crash-safe cart recovery, seamless offline billing on network loss, auto-sync on reconnect, and localized (`en-IN`, `hi-IN`, `te-IN`) Offline Sync Queue modal into `/pos`.
+- Verified with 32/32 unit/55-bill-chaos/browser-restart tests, 14/14 live PostgreSQL 16 RLS tests (including 54 simultaneous offline bills across 3 terminals + duplicate replay), and live browser outage-to-reconnect verification.
+
 ### Added — Phase 5 Milestone 5.2 Completion (Hold/Resume UI, Split & Merge Bills, Full PG16 Coverage)
 - Implemented transactional, idempotent `POST /api/v1/orders/:id/split` (Split Bills) and transactional `POST /api/v1/orders/merge` (Merge Bills, marking source orders `CANCELLED` without hard-deletion and releasing unused tables) with outlet authorization and immutable audit logs.
 - Added Hold Bill (`F4`), Held/Open Bills Drawer, Resume Order, Split Bill item selector, and Merge Bills controls to `/pos` with full `en-IN`, `hi-IN`, and `te-IN` localization.

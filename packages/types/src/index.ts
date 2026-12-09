@@ -89,6 +89,7 @@ export type OfflineSyncEventType =
   | "ORDER_ITEMS_ADDED"
   | "BILL_FINALIZED"
   | "PAYMENT_CAPTURED"
+  | "OFFLINE_BILL_COMPLETED"
   | "SHIFT_OPENED"
   | "SHIFT_CLOSED";
 
