@@ -1,7 +1,16 @@
+import { randomBytes, scrypt as scryptCb } from "crypto";
+import { promisify } from "util";
 import { PrismaClient } from "@prisma/client";
 import { PERMISSIONS, RoleCode, type PermissionCode } from "@restaurant-os/types";
 
+const scrypt = promisify(scryptCb);
 const prisma = new PrismaClient();
+
+async function hashSeedSecret(plain: string): Promise<string> {
+  const salt = randomBytes(16).toString("hex");
+  const derived = (await scrypt(plain, salt, 64)) as Buffer;
+  return `scrypt$${salt}$${derived.toString("hex")}`;
+}
 
 const ROLE_TEMPLATES: Array<{
   code: RoleCode;
@@ -175,7 +184,26 @@ async function seed() {
     }
   }
 
-  console.log("Seed completed: plans, permissions, and 7 system roles provisioned.");
+  const defaultSuperAdminEmail =
+    process.env.SUPER_ADMIN_EMAIL ?? "superadmin@restaurantos.in";
+  const defaultSuperAdminPassword =
+    process.env.SUPER_ADMIN_INITIAL_PASSWORD ?? "SuperAdmin@2026!";
+
+  const existingSuperAdmin = await prisma.superAdmin.findUnique({
+    where: { email: defaultSuperAdminEmail },
+  });
+  if (!existingSuperAdmin) {
+    await prisma.superAdmin.create({
+      data: {
+        email: defaultSuperAdminEmail,
+        fullName: "Platform Super Admin",
+        passwordHash: await hashSeedSecret(defaultSuperAdminPassword),
+        isActive: true,
+      },
+    });
+  }
+
+  console.log("Seed completed: plans, permissions, 7 system roles, and super admin provisioned.");
 }
 
 seed()

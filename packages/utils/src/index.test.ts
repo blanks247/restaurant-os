@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   applyWastageBufferMicro,
+  calculateCashFlowSummary,
   calculateCouponDiscountPaise,
   calculateDeliveryChargePaise,
   calculateGst,
   calculateOnlineOrderProfitability,
+  calculatePnlEstimate,
   calculateRecipeCost,
   calculateRoundOffPaise,
+  calculateSaasMrrAndChurn,
   calculateShiftExpectedCashPaise,
   calculateSmartReorderMicro,
   classifyMenuEngineering,
@@ -281,5 +284,41 @@ describe("Financial & GST Calculation Engine", () => {
     expect(prof.totalChannelCostsPaise).toBe(29000n);
     expect(prof.contributionMarginPaise).toBe(61000n); // ₹610
     expect(prof.contributionMarginBps).toBe(6778); // 67.78%
+  });
+
+  it("calculates P&L estimates (distinct from audited profit), cash flow, and SaaS MRR/churn", () => {
+    const pnl = calculatePnlEstimate({
+      grossSalesPaise: 500000n, // ₹5,000
+      discountsPaise: 25000n, // ₹250
+      refundsPaise: 15000n, // ₹150
+      taxesCollectedPaise: 23000n, // ₹230 GST
+      cogsPaise: 160000n, // ₹1,600
+      operatingExpensesPaise: 120000n, // ₹1,200
+    });
+    expect(pnl.netSalesPaise).toBe(460000n);
+    expect(pnl.grossProfitPaise).toBe(300000n);
+    expect(pnl.estimatedOperatingProfitPaise).toBe(180000n);
+    expect(pnl.isAuditedAccountingProfit).toBe(false);
+
+    const cf = calculateCashFlowSummary({
+      inflowsPaise: 483000n,
+      refundOutflowsPaise: 15000n,
+      supplierOutflowsPaise: 100000n,
+      expenseOutflowsPaise: 120000n,
+    });
+    expect(cf.totalOutflowsPaise).toBe(235000n);
+    expect(cf.netCashFlowPaise).toBe(248000n);
+
+    const saas = calculateSaasMrrAndChurn([
+      { status: "ACTIVE", billingCycle: "MONTHLY", monthlyPricePaise: 199900n, annualPricePaise: 1999000n },
+      { status: "ACTIVE", billingCycle: "ANNUAL", monthlyPricePaise: 399900n, annualPricePaise: 3999000n },
+      { status: "TRIALING", billingCycle: "MONTHLY", monthlyPricePaise: 99900n, annualPricePaise: 999000n },
+      { status: "CANCELLED", billingCycle: "MONTHLY", monthlyPricePaise: 49900n, annualPricePaise: 499000n },
+    ]);
+    expect(saas.activeSubscriptions).toBe(2);
+    expect(saas.trialingSubscriptions).toBe(1);
+    expect(saas.cancelledSubscriptions).toBe(1);
+    expect(saas.mrrPaise).toBe(199900n + 333250n); // ₹1999 + ₹3332.50
+    expect(saas.churnRateBps).toBe(3333); // 1 / 3 = 33.33%
   });
 });

@@ -1,7 +1,11 @@
 import { Module } from "@nestjs/common";
 import { PrismaClient } from "@restaurant-os/database";
+import { AnalyticsController } from "./analytics/analytics.controller";
+import { AnalyticsService } from "./analytics/analytics.service";
 import { AuthController } from "./auth/auth.controller";
 import { AuthService } from "./auth/auth.service";
+import { FinanceController } from "./finance/finance.controller";
+import { FinanceService } from "./finance/finance.service";
 import { HealthController } from "./health.controller";
 import { IntegrationsController } from "./integrations/integrations.controller";
 import { IntegrationsService } from "./integrations/integrations.service";
@@ -37,6 +41,12 @@ import { CsrfGuard } from "./security/csrf.guard";
 import { RateLimiterService } from "./security/rate-limiter.service";
 import { StructuredLogger } from "./security/structured-logger.service";
 import { PermissionsGuard, TenantAuthGuard } from "./security/tenant-auth.guard";
+import {
+  PublicAnnouncementsController,
+  SuperAdminController,
+} from "./super-admin/super-admin.controller";
+import { SuperAdminAuthGuard } from "./super-admin/super-admin.guard";
+import { SuperAdminService } from "./super-admin/super-admin.service";
 
 @Module({
   controllers: [
@@ -54,6 +64,10 @@ import { PermissionsGuard, TenantAuthGuard } from "./security/tenant-auth.guard"
     PublicOnlineOrderingController,
     StaffOnlineOrderingController,
     IntegrationsController,
+    FinanceController,
+    AnalyticsController,
+    SuperAdminController,
+    PublicAnnouncementsController,
   ],
   providers: [
     {
@@ -82,6 +96,10 @@ import { PermissionsGuard, TenantAuthGuard } from "./security/tenant-auth.guard"
     PaymentGatewayService,
     IntegrationsService,
     OnlineOrderingService,
+    FinanceService,
+    AnalyticsService,
+    SuperAdminAuthGuard,
+    SuperAdminService,
   ],
 })
 export class AppModule {}

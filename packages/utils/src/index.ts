@@ -655,3 +655,149 @@ export function calculateOnlineOrderProfitability(
     contributionMarginBps,
   };
 }
+
+// ============================================================================
+// PHASE 8: FINANCE P&L ESTIMATE, CASH FLOW & SAAS MRR / CHURN MATH (BIGINT PAISE)
+// ============================================================================
+
+export interface PnlEstimateInput {
+  grossSalesPaise: bigint;
+  discountsPaise: bigint;
+  refundsPaise: bigint;
+  taxesCollectedPaise: bigint;
+  cogsPaise: bigint;
+  operatingExpensesPaise: bigint;
+}
+
+export interface PnlEstimateResult {
+  grossSalesPaise: bigint;
+  discountsPaise: bigint;
+  refundsPaise: bigint;
+  netSalesPaise: bigint;
+  taxesCollectedPaise: bigint;
+  cogsPaise: bigint;
+  grossProfitPaise: bigint;
+  grossMarginBps: number;
+  operatingExpensesPaise: bigint;
+  /** Estimated Operating Profit = Gross Profit - Operating Expenses. Explicitly NOT audited actual accounting profit. */
+  estimatedOperatingProfitPaise: bigint;
+  operatingMarginBps: number;
+  isAuditedAccountingProfit: false;
+}
+
+export function calculatePnlEstimate(input: PnlEstimateInput): PnlEstimateResult {
+  const netSalesPaise =
+    input.grossSalesPaise - input.discountsPaise - input.refundsPaise;
+  const grossProfitPaise = netSalesPaise - input.cogsPaise;
+  const estimatedOperatingProfitPaise =
+    grossProfitPaise - input.operatingExpensesPaise;
+
+  const grossMarginBps =
+    netSalesPaise > 0n
+      ? Number((grossProfitPaise * 10000n + netSalesPaise / 2n) / netSalesPaise)
+      : 0;
+  const operatingMarginBps =
+    netSalesPaise > 0n
+      ? Number(
+          (estimatedOperatingProfitPaise * 10000n + netSalesPaise / 2n) /
+            netSalesPaise,
+        )
+      : 0;
+
+  return {
+    grossSalesPaise: input.grossSalesPaise,
+    discountsPaise: input.discountsPaise,
+    refundsPaise: input.refundsPaise,
+    netSalesPaise,
+    taxesCollectedPaise: input.taxesCollectedPaise,
+    cogsPaise: input.cogsPaise,
+    grossProfitPaise,
+    grossMarginBps,
+    operatingExpensesPaise: input.operatingExpensesPaise,
+    estimatedOperatingProfitPaise,
+    operatingMarginBps,
+    isAuditedAccountingProfit: false,
+  };
+}
+
+export interface CashFlowSummaryResult {
+  totalInflowsPaise: bigint;
+  totalOutflowsPaise: bigint;
+  netCashFlowPaise: bigint;
+}
+
+export function calculateCashFlowSummary(params: {
+  inflowsPaise: bigint;
+  refundOutflowsPaise: bigint;
+  supplierOutflowsPaise: bigint;
+  expenseOutflowsPaise: bigint;
+}): CashFlowSummaryResult {
+  const totalOutflowsPaise =
+    params.refundOutflowsPaise +
+    params.supplierOutflowsPaise +
+    params.expenseOutflowsPaise;
+  return {
+    totalInflowsPaise: params.inflowsPaise,
+    totalOutflowsPaise,
+    netCashFlowPaise: params.inflowsPaise - totalOutflowsPaise,
+  };
+}
+
+export interface SaasSubscriptionMetricInput {
+  status: "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELLED";
+  billingCycle: string;
+  monthlyPricePaise: bigint;
+  annualPricePaise: bigint;
+}
+
+export interface SaasMrrChurnResult {
+  activeSubscriptions: number;
+  trialingSubscriptions: number;
+  cancelledSubscriptions: number;
+  mrrPaise: bigint;
+  arrPaise: bigint;
+  /** Churn rate in basis points (100 bps = 1.00%) = cancelled / (active + past_due + cancelled) */
+  churnRateBps: number;
+}
+
+export function calculateSaasMrrAndChurn(
+  subscriptions: SaasSubscriptionMetricInput[],
+): SaasMrrChurnResult {
+  let activeSubscriptions = 0;
+  let trialingSubscriptions = 0;
+  let pastDueSubscriptions = 0;
+  let cancelledSubscriptions = 0;
+  let mrrPaise = 0n;
+
+  for (const sub of subscriptions) {
+    if (sub.status === "ACTIVE") {
+      activeSubscriptions += 1;
+      if (sub.billingCycle === "ANNUAL" && sub.annualPricePaise > 0n) {
+        mrrPaise += (sub.annualPricePaise + 6n) / 12n;
+      } else {
+        mrrPaise += sub.monthlyPricePaise;
+      }
+    } else if (sub.status === "TRIALING") {
+      trialingSubscriptions += 1;
+    } else if (sub.status === "PAST_DUE") {
+      pastDueSubscriptions += 1;
+    } else if (sub.status === "CANCELLED") {
+      cancelledSubscriptions += 1;
+    }
+  }
+
+  const paidPool = activeSubscriptions + pastDueSubscriptions + cancelledSubscriptions;
+  const churnRateBps =
+    paidPool > 0
+      ? Math.round((cancelledSubscriptions * 10000) / paidPool)
+      : 0;
+
+  return {
+    activeSubscriptions,
+    trialingSubscriptions,
+    cancelledSubscriptions,
+    mrrPaise,
+    arrPaise: mrrPaise * 12n,
+    churnRateBps,
+  };
+}

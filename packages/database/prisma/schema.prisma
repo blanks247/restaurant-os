@@ -45,7 +45,9 @@ model SuperAdmin {
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  auditLogs PlatformAuditLog[]
+  auditLogs            PlatformAuditLog[]
+  announcements        SystemAnnouncement[]
+  subscriptionPayments SubscriptionPayment[]
 
   @@map("super_admins")
 }
@@ -98,8 +100,10 @@ model Tenant {
   storefrontConfigs   StorefrontConfig[]
   customerProfiles    CustomerProfile[]
   coupons             Coupon[]
-  integrationConfigs  IntegrationConfig[]
-  recipeImportBatches RecipeImportBatch[]
+  integrationConfigs   IntegrationConfig[]
+  recipeImportBatches  RecipeImportBatch[]
+  expenses             Expense[]
+  subscriptionPayments SubscriptionPayment[]
 
   @@map("tenants")
 }
@@ -117,8 +121,9 @@ model Subscription {
   createdAt              DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt              DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  tenant Tenant @relation(fields: [tenantId], references: [id])
-  plan   Plan   @relation(fields: [planId], references: [id])
+  tenant   Tenant                @relation(fields: [tenantId], references: [id])
+  plan     Plan                  @relation(fields: [planId], references: [id])
+  payments SubscriptionPayment[]
 
   @@index([tenantId, status])
   @@map("subscriptions")
@@ -208,6 +213,7 @@ model Outlet {
   deliveryZones       DeliveryZone[]
   onlineOrders        OnlineOrder[]
   paymentTransactions PaymentTransaction[]
+  expenses            Expense[]
   tableQrSessions     TableQrSession[]
 
   @@unique([tenantId, id])
@@ -1936,4 +1942,112 @@ model RecipeImportBatch {
 
   @@index([tenantId, createdAt(sort: Desc)])
   @@map("recipe_import_batches")
+}
+
+// ============================================================================
+// PHASE 8: FINANCE, EXPENSES & SAAS SUPER ADMIN EXTENSIONS
+// ============================================================================
+
+enum ExpenseCategory {
+  RENT
+  ELECTRICITY
+  UTILITIES
+  PAYROLL
+  STAFF_EXPENSE
+  SUPPLIER_MISC
+  MAINTENANCE
+  MARKETING
+  PACKAGING_MISC
+  OTHER
+}
+
+enum ExpensePaymentMethod {
+  CASH
+  UPI
+  BANK_TRANSFER
+  CARD
+  CHEQUE
+}
+
+enum ExpenseStatus {
+  ACTIVE
+  VOIDED
+}
+
+enum AnnouncementSeverity {
+  INFO
+  WARNING
+  CRITICAL
+}
+
+model Expense {
+  id               String               @id @default(uuid()) @db.Uuid
+  tenantId         String               @map("tenant_id") @db.Uuid
+  outletId         String               @map("outlet_id") @db.Uuid
+  category         ExpenseCategory
+  title            String
+  vendorName       String?              @map("vendor_name")
+  amountPaise      BigInt               @map("amount_paise")
+  gstInputPaise    BigInt               @default(0) @map("gst_input_paise")
+  paymentMethod    ExpensePaymentMethod @map("payment_method")
+  paymentReference String?              @map("payment_reference")
+  receiptNumber    String?              @map("receipt_number")
+  expenseDate      DateTime             @map("expense_date") @db.Timestamptz(6)
+  notes            String?
+  status           ExpenseStatus        @default(ACTIVE)
+  voidReason       String?              @map("void_reason")
+  voidedBy         String?              @map("voided_by") @db.Uuid
+  voidedAt         DateTime?            @map("voided_at") @db.Timestamptz(6)
+  recordedBy       String               @map("recorded_by") @db.Uuid
+  idempotencyKey   String               @map("idempotency_key")
+  createdAt        DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  outlet Outlet @relation(fields: [tenantId, outletId], references: [tenantId, id])
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, outletId, expenseDate(sort: Desc)])
+  @@index([tenantId, category, status])
+  @@map("expenses")
+}
+
+model SystemAnnouncement {
+  id        String               @id @default(uuid()) @db.Uuid
+  title     String
+  message   String
+  severity  AnnouncementSeverity @default(INFO)
+  isActive  Boolean              @default(true) @map("is_active")
+  startsAt  DateTime             @default(now()) @map("starts_at") @db.Timestamptz(6)
+  endsAt    DateTime?            @map("ends_at") @db.Timestamptz(6)
+  createdBy String               @map("created_by") @db.Uuid
+  createdAt DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  author SuperAdmin @relation(fields: [createdBy], references: [id])
+
+  @@index([isActive, startsAt(sort: Desc)])
+  @@map("system_announcements")
+}
+
+model SubscriptionPayment {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  subscriptionId  String   @map("subscription_id") @db.Uuid
+  amountPaise     BigInt   @map("amount_paise")
+  currency        String   @default("INR")
+  paymentMethod   String   @map("payment_method")
+  referenceNumber String?  @map("reference_number")
+  status          String   @default("CAPTURED")
+  paidAt          DateTime @default(now()) @map("paid_at") @db.Timestamptz(6)
+  recordedBy      String   @map("recorded_by") @db.Uuid
+  notes           String?
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id])
+  subscription Subscription @relation(fields: [subscriptionId], references: [id])
+  superAdmin   SuperAdmin   @relation(fields: [recordedBy], references: [id])
+
+  @@index([tenantId, paidAt(sort: Desc)])
+  @@map("subscription_payments")
 }
