@@ -75,13 +75,13 @@ export default function RecipesPage() {
       const [recRes, invRes, snapRes] = await Promise.all([
         apiRequest<{ recipes: RecipeRow[] }>("/api/v1/recipes"),
         apiRequest<{ items: InvOption[] }>(`/api/v1/inventory/items?outletId=${oid}`),
-        apiRequest<{ snapshot: { products: ProductOption[] } }>(
+        apiRequest<{ products?: ProductOption[]; snapshot?: { products?: ProductOption[] } }>(
           `/api/v1/pos/catalog-snapshot?outletId=${oid}`,
         ),
       ]);
       setRecipes(recRes.recipes);
       setInvItems(invRes.items);
-      const prods = snapRes.snapshot?.products ?? [];
+      const prods = snapRes.products ?? snapRes.snapshot?.products ?? [];
       setProducts(prods);
       if (prods[0]) setProductId((p) => p || prods[0].id);
       if (invRes.items[0]) {
