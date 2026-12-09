@@ -26,16 +26,24 @@ type AiIntent =
 
 function detectIntent(question: string): AiIntent {
   const q = question.toLowerCase();
-  if (/forecast|predict|next week|tomorrow|अनुमान|భవిష్యత్/.test(q)) return "FORECAST";
-  if (/health|score|स्वास्थ्य|ఆరోగ్య/.test(q)) return "HEALTH";
-  if (/reorder|low stock|wastage|waste|purchase|ingredient|स्टॉक|बर्बादी|స్టాక్|వృథా/.test(q)) {
+  if (/forecast|predict|next week|tomorrow|अनुमान|पूर्वानुमान|భవిష్యత్|అంచనా/.test(q)) {
+    return "FORECAST";
+  }
+  if (/health|score|स्वास्थ्य|हेल्थ|स्कोर|ఆరోగ్య|హెల్త్|స్కోర్/.test(q)) {
+    return "HEALTH";
+  }
+  if (
+    /reorder|low stock|wastage|waste|purchase|ingredient|रीऑर्डर|स्टॉक|बर्बादी|రీఆర్డర్|స్టాక్|వృథా/.test(
+      q,
+    )
+  ) {
     return "INVENTORY_WASTAGE_REORDER";
   }
-  if (/outlet|branch|शाखा|బ్రాంచ్|అవుట్/.test(q)) return "OUTLETS";
+  if (/outlet|branch|शाखा|आउटलेट|బ్రాంచ్|అవుట్/.test(q)) return "OUTLETS";
   if (/profit|margin|expense|food cost|loss|p&l|लाभ|खर्च|లాభం|ఖర్చు/.test(q)) {
     return "PROFIT_PNL";
   }
-  if (/slow|best|top|product|item|menu|उत्पाद|వస్తువు|మెనూ/.test(q)) {
+  if (/slow|best|top|product|item|menu|उत्पाद|धीमे|వస్తువు|నెమ్మదిగా|మెనూ/.test(q)) {
     return "PRODUCTS_MARGINS";
   }
   if (/revenue|sales|sell|sold|yesterday|week|month|बिक्री|అమ్మకాలు/.test(q)) {

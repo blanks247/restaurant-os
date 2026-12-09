@@ -20,14 +20,14 @@ interface ConversationRow {
   messages: AiMessageRow[];
 }
 
-const SAMPLE_QUESTIONS = [
-  "How much revenue did my restaurant generate this month?",
-  "Why did my profit change and what is my estimated operating profit?",
-  "Which products are best-selling and which are selling slowly?",
-  "What should I reorder and which ingredients are wasted most?",
-  "What is my 7-day sales forecast?",
-  "What is my Restaurant Health Score?",
-];
+const QUICK_PROMPT_KEYS = [
+  "ai.quickPromptRevenue",
+  "ai.quickPromptProfit",
+  "ai.quickPromptProducts",
+  "ai.quickPromptReorder",
+  "ai.quickPromptForecast",
+  "ai.quickPromptHealth",
+] as const;
 
 export default function AiAssistantPage() {
   const { locale, t } = useLocale();
@@ -121,27 +121,27 @@ export default function AiAssistantPage() {
         )}
 
         <div className="flex flex-wrap gap-2">
-          {SAMPLE_QUESTIONS.map((sq) => (
-            <button
-              key={sq}
-              type="button"
-              onClick={() => void submitQuestion(sq)}
-              disabled={asking}
-              className="rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-brand hover:text-brand"
-            >
-              {sq}
-            </button>
-          ))}
+          {QUICK_PROMPT_KEYS.map((key) => {
+            const label = t(key);
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => void submitQuestion(label)}
+                disabled={asking}
+                className="rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-brand hover:text-brand"
+              >
+                {label}
+              </button>
+            );
+          })}
         </div>
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <div className="flex flex-col space-y-3 rounded-xl border border-slate-200 bg-white p-4 lg:col-span-2">
             <div className="min-h-[260px] space-y-3">
               {messages.length === 0 ? (
-                <p className="text-sm text-slate-500">
-                  Ask any question about your restaurant&apos;s real sales, P&amp;L estimate,
-                  wastage, reorder needs, outlets, or 7-day forecast.
-                </p>
+                <p className="text-sm text-slate-500">{t("ai.emptyPrompt")}</p>
               ) : (
                 messages.map((m) => (
                   <div
@@ -153,12 +153,12 @@ export default function AiAssistantPage() {
                     }`}
                   >
                     <div className="text-[11px] font-bold uppercase text-slate-500">
-                      {m.role}
+                      {m.role === "USER" ? t("ai.roleUser") : t("ai.roleAssistant")}
                     </div>
                     <p className="mt-1 whitespace-pre-wrap">{m.content}</p>
                     {m.toolsInvoked && m.toolsInvoked.length > 0 && (
                       <div className="mt-2 font-mono text-[10px] text-slate-500">
-                        Tools: {m.toolsInvoked.join(", ")}
+                        {t("ai.toolsLabel")}: {m.toolsInvoked.join(", ")}
                       </div>
                     )}
                   </div>
@@ -194,7 +194,7 @@ export default function AiAssistantPage() {
               {t("ai.recentConversations")}
             </h2>
             {conversations.length === 0 ? (
-              <p className="text-xs text-slate-400">No saved conversations yet.</p>
+              <p className="text-xs text-slate-400">{t("ai.noConversations")}</p>
             ) : (
               conversations.map((c) => (
                 <button

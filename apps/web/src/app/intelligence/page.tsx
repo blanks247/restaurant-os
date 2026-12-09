@@ -79,6 +79,35 @@ export default function IntelligencePage() {
   const localName = (m: Record<string, string> | undefined) =>
     (m && (m[locale] || m["en-IN"] || Object.values(m)[0])) || "";
 
+  const translateDay = (day: string) => {
+    const map: Record<string, string> = {
+      Sun: t("bi.daySun"),
+      Mon: t("bi.dayMon"),
+      Tue: t("bi.dayTue"),
+      Wed: t("bi.dayWed"),
+      Thu: t("bi.dayThu"),
+      Fri: t("bi.dayFri"),
+      Sat: t("bi.daySat"),
+    };
+    return map[day] ?? day;
+  };
+
+  const translateSufficiency = (status: string) => {
+    if (status === "SUFFICIENT") return t("bi.statusSufficient");
+    if (status === "LIMITED") return t("bi.statusLimited");
+    if (status === "INSUFFICIENT" || status === "INSUFFICIENT_DATA") {
+      return t("bi.statusInsufficient");
+    }
+    return status;
+  };
+
+  const translateTrend = (trend: string) => {
+    if (trend === "UP") return t("bi.trendUp");
+    if (trend === "DOWN") return t("bi.trendDown");
+    if (trend === "FLAT") return t("bi.trendFlat");
+    return trend;
+  };
+
   const loadAll = useCallback(async (oid: string, horizon: string) => {
     setError("");
     try {
@@ -131,7 +160,7 @@ export default function IntelligencePage() {
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      setNotice("Executive Summary PDF downloaded.");
+      setNotice(t("bi.pdfDownloaded"));
     } catch (err) {
       setError(err instanceof Error ? err.message : "PDF export failed");
     }
@@ -148,9 +177,9 @@ export default function IntelligencePage() {
               onChange={(e) => setHorizonDays(e.target.value)}
               className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
             >
-              <option value="7">7-Day Forecast</option>
-              <option value="14">14-Day Forecast</option>
-              <option value="30">30-Day Forecast</option>
+              <option value="7">{t("bi.forecast7d")}</option>
+              <option value="14">{t("bi.forecast14d")}</option>
+              <option value="30">{t("bi.forecast30d")}</option>
             </select>
             <button
               type="button"
@@ -183,26 +212,26 @@ export default function IntelligencePage() {
                 </h2>
                 <span className="rounded-full bg-orange-50 px-3 py-1 text-sm font-bold text-brand">
                   {health.status === "COMPUTED"
-                    ? `${health.overallScore}/100 (Grade ${health.grade})`
-                    : "INSUFFICIENT DATA"}
+                    ? `${health.overallScore}/100 (${t("bi.gradeLabel")} ${health.grade})`
+                    : t("bi.statusInsufficientData")}
                 </span>
               </div>
               {health.status === "COMPUTED" && (
                 <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
                   <div className="rounded bg-slate-50 p-2">
-                    Food Cost: <strong>{health.components.foodCostScore}</strong>
+                    {t("bi.compFoodCost")}: <strong>{health.components.foodCostScore}</strong>
                   </div>
                   <div className="rounded bg-slate-50 p-2">
-                    Op Margin: <strong>{health.components.operatingMarginScore}</strong>
+                    {t("bi.compOpMargin")}: <strong>{health.components.operatingMarginScore}</strong>
                   </div>
                   <div className="rounded bg-slate-50 p-2">
-                    Wastage: <strong>{health.components.wastageControlScore}</strong>
+                    {t("bi.compWastage")}: <strong>{health.components.wastageControlScore}</strong>
                   </div>
                   <div className="rounded bg-slate-50 p-2">
-                    Inventory: <strong>{health.components.inventoryHealthScore}</strong>
+                    {t("bi.compInventory")}: <strong>{health.components.inventoryHealthScore}</strong>
                   </div>
                   <div className="rounded bg-slate-50 p-2">
-                    Retention: <strong>{health.components.customerRetentionScore}</strong>
+                    {t("bi.compRetention")}: <strong>{health.components.customerRetentionScore}</strong>
                   </div>
                 </div>
               )}
@@ -219,18 +248,20 @@ export default function IntelligencePage() {
             <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-bold text-slate-900">
-                  {t("bi.forecastTitle")} ({forecast.horizonDays}d)
+                  {t("bi.forecastTitle")} ({forecast.horizonDays}
+                  {t("bi.daysShort")})
                 </h2>
                 <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
-                  Data: {forecast.dataSufficiency} · Trend: {forecast.trendDirection}
+                  {t("bi.dataLabel")}: {translateSufficiency(forecast.dataSufficiency)} ·{" "}
+                  {t("bi.trendLabel")}: {translateTrend(forecast.trendDirection)}
                 </span>
               </div>
               <div className="text-2xl font-bold text-slate-900">
                 {fmt(forecast.projectedTotalSalesPaise)}
               </div>
               <div className="text-xs text-slate-600">
-                Daily Avg: {fmt(forecast.projectedDailyAvgSalesPaise)} ·{" "}
-                {forecast.projectedDailyAvgBills} bills/day
+                {t("bi.dailyAvg")}: {fmt(forecast.projectedDailyAvgSalesPaise)} ·{" "}
+                {forecast.projectedDailyAvgBills} {t("bi.billsPerDay")}
               </div>
               <p className="text-xs text-slate-600">{forecast.basisExplanation}</p>
               <div className="rounded bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900">
@@ -246,7 +277,7 @@ export default function IntelligencePage() {
               <h3 className="text-sm font-bold text-slate-900">{t("bi.bestSellers")}</h3>
               <div className="mt-2 space-y-1.5 text-xs">
                 {insights.bestSelling.length === 0 ? (
-                  <p className="text-slate-500">No sales yet.</p>
+                  <p className="text-slate-500">{t("bi.noSalesYet")}</p>
                 ) : (
                   insights.bestSelling.map((p) => (
                     <div
@@ -267,7 +298,7 @@ export default function IntelligencePage() {
               <h3 className="text-sm font-bold text-slate-900">{t("bi.slowMovers")}</h3>
               <div className="mt-2 space-y-1.5 text-xs">
                 {insights.slowMoving.length === 0 ? (
-                  <p className="text-slate-500">No sales yet.</p>
+                  <p className="text-slate-500">{t("bi.noSalesYet")}</p>
                 ) : (
                   insights.slowMoving.map((p) => (
                     <div
@@ -292,7 +323,7 @@ export default function IntelligencePage() {
                     key={d.day}
                     className="flex justify-between rounded bg-slate-50 px-2 py-1.5"
                   >
-                    <span className="font-semibold">{d.day}</span>
+                    <span className="font-semibold">{translateDay(d.day)}</span>
                     <span>{fmt(d.salesPaise)}</span>
                   </div>
                 ))}
