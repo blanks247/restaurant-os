@@ -442,6 +442,10 @@ export default function PosPage() {
 
   async function handleHoldCurrentCart() {
     if (cart.length === 0) return;
+    if (!isOnline || (typeof navigator !== "undefined" && !navigator.onLine)) {
+      setFeedback(t("sync.requiresOnlineAction"));
+      return;
+    }
     setBusy(true);
     setFeedback(null);
     try {
@@ -1076,7 +1080,8 @@ export default function PosPage() {
             <div className="mt-2 grid grid-cols-3 gap-2">
               <button
                 type="button"
-                disabled={busy || cart.length === 0}
+                disabled={busy || cart.length === 0 || !isOnline}
+                title={!isOnline ? t("sync.requiresOnlineAction") : undefined}
                 onClick={handleHoldCurrentCart}
                 className="min-h-[48px] rounded-xl border border-slate-300 bg-white px-3 py-3 text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
               >
@@ -1203,13 +1208,19 @@ export default function PosPage() {
               </button>
             </div>
 
+            {!isOnline && (
+              <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                {t("sync.requiresOnlineAction")}
+              </div>
+            )}
+
             {mergeSelectedIds.length >= 2 && (
               <div className="mt-3">
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || !isOnline}
                   onClick={handleMergeSelected}
-                  className="min-h-[40px] w-full rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white"
+                  className="min-h-[40px] w-full rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
                 >
                   {t("pos.mergeSelected", { count: mergeSelectedIds.length })}
                 </button>
@@ -1312,19 +1323,23 @@ export default function PosPage() {
                       {ord.items.length >= 2 && (
                         <button
                           type="button"
+                          disabled={!isOnline}
+                          title={!isOnline ? t("sync.requiresOnlineAction") : undefined}
                           onClick={() => {
                             setSplitTargetOrder(ord);
                             setSplitItemIds([]);
                           }}
-                          className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold text-slate-700"
+                          className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold text-slate-700 disabled:opacity-50"
                         >
                           {t("pos.splitBill")}
                         </button>
                       )}
                       <button
                         type="button"
+                        disabled={!isOnline}
+                        title={!isOnline ? t("sync.requiresOnlineAction") : undefined}
                         onClick={() => handleResumeOrder(ord)}
-                        className="rounded-lg bg-brand px-2.5 py-1 text-xs font-semibold text-white"
+                        className="rounded-lg bg-brand px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-50"
                       >
                         {t("pos.resumeOrder")}
                       </button>

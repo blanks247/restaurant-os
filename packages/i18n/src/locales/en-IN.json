@@ -132,6 +132,7 @@
     "synced": "Synced",
     "failed": "Retry Scheduled",
     "conflict": "Needs Manager Review",
-    "terminalLabel": "Terminal"
+    "terminalLabel": "Terminal",
+    "requiresOnlineAction": "Hold, Split, and Merge Bills require an internet connection. Use Collect Payment for offline billing."
   }
 }
