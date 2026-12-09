@@ -253,7 +253,7 @@ export default function InventoryPage() {
     try {
       await apiRequest("/api/v1/inventory/items", {
         method: "POST",
-        body: JSON.stringify({
+        body: {
           sku: sku.trim().toUpperCase(),
           nameI18n: { "en-IN": nameEn.trim(), "hi-IN": nameEn.trim(), "te-IN": nameEn.trim() },
           itemType,
@@ -262,7 +262,7 @@ export default function InventoryPage() {
           purchaseToBaseFactor: baseUnit === "PIECE" ? "10" : "1000",
           minStockMicro: quantityToMicroUnits(Number(minStockQty) || 0, 1).toString(),
           trackBatches,
-        }),
+        },
       });
       setSku("");
       setNameEn("");
@@ -283,24 +283,24 @@ export default function InventoryPage() {
       if (stockModal.mode === "opening") {
         await apiRequest("/api/v1/inventory/opening-stock", {
           method: "POST",
-          body: JSON.stringify({
+          body: {
             outletId,
             itemId: stockModal.item.id,
             quantityMicro: micro,
             unitCostPaise: String(Math.max(0, Math.round(Number(costPaiseInput) || 0))),
             idempotencyKey: generateUuidV7(),
-          }),
+          },
         });
       } else {
         await apiRequest("/api/v1/inventory/adjustments", {
           method: "POST",
-          body: JSON.stringify({
+          body: {
             outletId,
             itemId: stockModal.item.id,
             deltaMicro: micro,
             reasonCode: reasonInput || "MANUAL_CORRECTION",
             idempotencyKey: generateUuidV7(),
-          }),
+          },
         });
       }
       setStockModal(null);
@@ -319,7 +319,7 @@ export default function InventoryPage() {
     try {
       await apiRequest("/api/v1/inventory/batches", {
         method: "POST",
-        body: JSON.stringify({
+        body: {
           outletId,
           itemId: batchItemId,
           batchNumber: batchNumber.trim(),
@@ -327,7 +327,7 @@ export default function InventoryPage() {
           unitCostPaise: String(Math.max(0, Math.round(Number(batchCost) || 0))),
           expiresAt: batchExpiry ? new Date(batchExpiry).toISOString() : undefined,
           idempotencyKey: generateUuidV7(),
-        }),
+        },
       });
       setBatchNumber("");
       setNotice("Batch added with FEFO expiry tracking.");
@@ -344,13 +344,13 @@ export default function InventoryPage() {
     try {
       await apiRequest("/api/v1/inventory/wastage", {
         method: "POST",
-        body: JSON.stringify({
+        body: {
           outletId,
           itemId: wastageItemId,
           quantityMicro: quantityToMicroUnits(Number(wastageQty), 1).toString(),
           reason: wastageReason,
           idempotencyKey: generateUuidV7(),
-        }),
+        },
       });
       setNotice("Wastage logged and deducted via FEFO.");
       await loadAll(outletId);
@@ -366,7 +366,7 @@ export default function InventoryPage() {
     try {
       await apiRequest("/api/v1/inventory/counts", {
         method: "POST",
-        body: JSON.stringify({
+        body: {
           outletId,
           items: [
             {
@@ -374,7 +374,7 @@ export default function InventoryPage() {
               countedMicro: quantityToMicroUnits(Number(countedQty), 1).toString(),
             },
           ],
-        }),
+        },
       });
       setNotice("Physical stock count submitted for approval.");
       await loadAll(outletId);
@@ -389,7 +389,7 @@ export default function InventoryPage() {
     try {
       await apiRequest(`/api/v1/inventory/counts/${countId}/approve`, {
         method: "POST",
-        body: JSON.stringify({ idempotencyKey: generateUuidV7() }),
+        body: { idempotencyKey: generateUuidV7() },
       });
       setNotice("Stock count approved and variance posted to ledger.");
       await loadAll(outletId);
@@ -405,7 +405,7 @@ export default function InventoryPage() {
     try {
       await apiRequest("/api/v1/inventory/transfers", {
         method: "POST",
-        body: JSON.stringify({
+        body: {
           fromOutletId: outletId,
           toOutletId,
           items: [
@@ -414,7 +414,7 @@ export default function InventoryPage() {
               quantityMicro: quantityToMicroUnits(Number(transferQty), 1).toString(),
             },
           ],
-        }),
+        },
       });
       setNotice("Transfer draft created.");
       await loadAll(outletId);
@@ -432,11 +432,10 @@ export default function InventoryPage() {
     try {
       await apiRequest(`/api/v1/inventory/transfers/${transferId}/${action}`, {
         method: "POST",
-        body: JSON.stringify(
+        body:
           action === "cancel"
             ? { idempotencyKey: generateUuidV7(), reason: "Cancelled by manager" }
             : { idempotencyKey: generateUuidV7() },
-        ),
       });
       setNotice(`Transfer ${action} completed.`);
       await loadAll(outletId);
