@@ -801,3 +801,116 @@ export function calculateSaasMrrAndChurn(
     churnRateBps,
   };
 }
+
+// ============================================================================
+// PHASE 9: CRM RFM SEGMENTATION, LOYALTY POINTS, STAFF PAYROLL & MENU SCHEDULES
+// ============================================================================
+
+export type CustomerRfmSegment =
+  | "CHAMPION"
+  | "LOYAL"
+  | "NEW"
+  | "AT_RISK"
+  | "HIBERNATING";
+
+export function classifyCustomerRfmSegment(params: {
+  daysSinceLastOrder: number | null;
+  orderCount: number;
+  totalSpendPaise: bigint;
+}): CustomerRfmSegment {
+  if (params.orderCount <= 1 && (params.daysSinceLastOrder === null || params.daysSinceLastOrder <= 30)) {
+    return "NEW";
+  }
+  const recency = params.daysSinceLastOrder ?? 999;
+  if (recency <= 14 && params.orderCount >= 5 && params.totalSpendPaise >= 200000n) {
+    return "CHAMPION";
+  }
+  if (recency <= 30 && params.orderCount >= 3) {
+    return "LOYAL";
+  }
+  if (recency > 60) {
+    return "HIBERNATING";
+  }
+  return "AT_RISK";
+}
+
+export function calculateLoyaltyEarnPoints(params: {
+  netSpendPaise: bigint;
+  pointsPer100Rupees: number;
+}): number {
+  if (params.netSpendPaise <= 0n || params.pointsPer100Rupees <= 0) return 0;
+  // 100 rupees = 10000 paise
+  return Number((params.netSpendPaise * BigInt(params.pointsPer100Rupees)) / 10000n);
+}
+
+export function calculateLoyaltyRedeemPaise(params: {
+  pointsToRedeem: number;
+  availablePoints: number;
+  paisePerPoint: number;
+  minRedeemPoints: number;
+  maxDiscountPaise?: bigint;
+}): { eligible: boolean; discountPaise: bigint; reason?: string } {
+  if (params.pointsToRedeem < params.minRedeemPoints) {
+    return {
+      eligible: false,
+      discountPaise: 0n,
+      reason: `Minimum ${params.minRedeemPoints} points required to redeem.`,
+    };
+  }
+  if (params.pointsToRedeem > params.availablePoints) {
+    return {
+      eligible: false,
+      discountPaise: 0n,
+      reason: "Insufficient loyalty points balance.",
+    };
+  }
+  let discount = BigInt(params.pointsToRedeem) * BigInt(params.paisePerPoint);
+  if (params.maxDiscountPaise !== undefined && discount > params.maxDiscountPaise) {
+    discount = params.maxDiscountPaise;
+  }
+  return { eligible: true, discountPaise: discount };
+}
+
+export function calculateStaffPayrollPaise(params: {
+  workedMinutes: number;
+  hourlyRatePaise: bigint;
+  monthlySalaryPaise: bigint;
+  daysPresent: number;
+  workingDaysInMonth?: number;
+}): bigint {
+  if (params.hourlyRatePaise > 0n) {
+    return (BigInt(Math.max(0, params.workedMinutes)) * params.hourlyRatePaise) / 60n;
+  }
+  if (params.monthlySalaryPaise > 0n) {
+    const baseDays = BigInt(Math.max(1, params.workingDaysInMonth ?? 26));
+    const present = BigInt(Math.max(0, params.daysPresent));
+    return (params.monthlySalaryPaise * present) / baseDays;
+  }
+  return 0n;
+}
+
+export function isMenuScheduleActiveNow(params: {
+  daysOfWeek: number[];
+  startTime: string; // "HH:MM"
+  endTime: string; // "HH:MM"
+  validFrom?: Date | null;
+  validTo?: Date | null;
+  now?: Date;
+}): boolean {
+  const now = params.now ?? new Date();
+  if (params.validFrom && now < params.validFrom) return false;
+  if (params.validTo && now > params.validTo) return false;
+
+  // Convert UTC to IST (+05:30)
+  const ist = new Date(now.getTime() + 330 * 60 * 1000);
+  const dow = ist.getUTCDay();
+  if (params.daysOfWeek.length > 0 && !params.daysOfWeek.includes(dow)) {
+    return false;
+  }
+  const curMins = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+  const [sh, sm] = params.startTime.split(":").map(Number);
+  const [eh, em] = params.endTime.split(":").map(Number);
+  const startMins = (sh || 0) * 60 + (sm || 0);
+  const endMins = (eh || 0) * 60 + (em || 0);
+  return curMins >= startMins && curMins <= endMins;
+}

@@ -5,6 +5,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Added — Phase 9 (CRM & Loyalty, Extended Staff Operations & Time-Based Menu Schedules / Bulk CSV)
+- Added 9 tenant-scoped Phase 9 tables (`20261209180000_phase9_crm_staff_menu`): `loyalty_programs`, `loyalty_transactions`, `customer_feedbacks`, `crm_campaigns`, `staff_attendances`, `staff_leave_requests`, `staff_shift_rosters`, `staff_tasks`, and `menu_schedules`, extending `customer_profiles` (LTV, loyalty balance, membership tier, referral code, marketing consent) and `users` (hourly/monthly compensation rates).
+- Added `20261209180001_phase9_rls_and_immutability` enforcing `ENABLE` + `FORCE ROW LEVEL SECURITY` on all 9 tables and installing `trg_prevent_loyalty_transactions_mutation` blocking both `UPDATE` and `DELETE` on the append-only `loyalty_transactions` ledger.
+- Added pure integer-paise math in `@restaurant-os/utils` (`classifyCustomerRfmSegment`, `calculateLoyaltyEarnPoints`, `calculateLoyaltyRedeemPaise`, `calculateStaffPayrollPaise`, `isMenuScheduleActiveNow`) with unit tests.
+- Implemented `CrmService` & `CrmController` (`/api/v1/crm/*`) for customer directory & RFM segmentation, configurable loyalty program, idempotent earn/redeem & annual birthday bonuses, referral rewards, 1–5 star feedback, and strictly consent-filtered campaigns (`marketingConsent === true`).
+- Implemented `StaffOpsService` & `StaffOpsController` (`/api/v1/staff-ops/*`) for attendance clock-in/out (with duplicate active clock-in guard), leave requests & manager approval, shift rosters, staff tasks, compensation rates, and attendance-backed payroll summary & CSV export.
+- Implemented `MenuSchedulesService` & `MenuSchedulesController` (`/api/v1/menu/*`) for Happy-Hour/Breakfast/Seasonal IST schedules, bulk localized menu CSV import/export, and outlet override duplication.
+- Added full `en-IN`, `hi-IN`, and `te-IN` localization parity and responsive `/crm`, `/staff-ops`, and enhanced `/menu` screens; verified with unit tests, 40/40 live PostgreSQL 16 RLS tests (Phases 4–9), and live desktop + mobile browser verification.
+
 ### Added — Phase 8 (Finance & Expense Management, Business Analytics & Multi-Outlet Comparisons, SaaS Super Admin Console)
 - Added Phase 8 Prisma models (`Expense`, `SystemAnnouncement`, `SubscriptionPayment`) and deterministic SQL migrations (`20261209170000_phase8_finance_analytics_admin`, `20261209170001_phase8_rls_and_immutability`) enforcing `ENABLE` + `FORCE ROW LEVEL SECURITY` on `expenses`, `BEFORE DELETE` immutability triggers on `expenses` and `subscription_payments`, and an append-only `BEFORE UPDATE OR DELETE` trigger on `platform_audit_logs`.
 - Updated `packages/database/src/seed.ts` to seed the platform Super Admin account (`scrypt`-hashed) alongside plans, permissions, and system roles.

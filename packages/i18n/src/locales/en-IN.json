@@ -301,5 +301,40 @@
     "repeatRate": "Customer Repeat Rate",
     "peakHour": "Peak Hour (IST)",
     "noData": "No real sales records in this date range yet."
+  },
+  "crm": {
+    "navCrm": "CRM & Loyalty",
+    "navStaffOps": "Attendance & Payroll",
+    "title": "Customer CRM, Loyalty & Campaigns",
+    "tabCustomers": "Customers & RFM",
+    "tabLoyalty": "Loyalty Program",
+    "tabFeedback": "Feedback",
+    "tabCampaigns": "Consent Campaigns",
+    "addCustomer": "Add / Update Customer",
+    "earnPoints": "Award Points",
+    "redeemPoints": "Redeem Points",
+    "birthdayBonus": "Birthday Bonus",
+    "launchCampaign": "Launch Consent Campaign",
+    "consentNote": "Campaigns strictly target only customers with explicit marketing consent."
+  },
+  "staffOps": {
+    "title": "Staff Attendance, Leave, Rosters, Tasks & Payroll",
+    "tabAttendance": "Attendance",
+    "tabLeaves": "Leave Requests",
+    "tabRosters": "Shift Rosters",
+    "tabTasks": "Staff Tasks",
+    "tabPayroll": "Payroll Export",
+    "clockIn": "Clock In",
+    "clockOut": "Clock Out",
+    "requestLeave": "Submit Leave Request",
+    "addRoster": "Schedule Shift",
+    "addTask": "Assign Task",
+    "exportPayroll": "Export Payroll CSV"
+  },
+  "menuSchedules": {
+    "title": "Time-Based Menus, Happy Hours & Bulk Menu CSV",
+    "addSchedule": "Create Menu Schedule",
+    "exportCsv": "Export Menu CSV",
+    "importCsv": "Bulk Import Menu CSV"
   }
 }

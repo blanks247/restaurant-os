@@ -301,5 +301,40 @@
     "repeatRate": "ग्राहक वापसी दर",
     "peakHour": "पीक समय (IST)",
     "noData": "इस तिथि सीमा में अभी कोई बिक्री रिकॉर्ड नहीं है।"
+  },
+  "crm": {
+    "navCrm": "CRM और लॉयल्टी",
+    "navStaffOps": "उपस्थिति और वेतन",
+    "title": "ग्राहक CRM, लॉयल्टी और अभियान",
+    "tabCustomers": "ग्राहक और RFM",
+    "tabLoyalty": "लॉयल्टी प्रोग्राम",
+    "tabFeedback": "प्रतिक्रिया",
+    "tabCampaigns": "सहमति अभियान",
+    "addCustomer": "ग्राहक जोड़ें / अपडेट करें",
+    "earnPoints": "पॉइंट दें",
+    "redeemPoints": "पॉइंट रिडीम करें",
+    "birthdayBonus": "जन्मदिन बोनस",
+    "launchCampaign": "अभियान शुरू करें",
+    "consentNote": "अभियान केवल उन्हीं ग्राहकों को भेजे जाते हैं जिन्होंने मार्केटिंग की सहमति दी है।"
+  },
+  "staffOps": {
+    "title": "स्टाफ उपस्थिति, अवकाश, शिफ्ट, कार्य और वेतन",
+    "tabAttendance": "उपस्थिति",
+    "tabLeaves": "अवकाश अनुरोध",
+    "tabRosters": "शिफ्ट रोस्टर",
+    "tabTasks": "स्टाफ कार्य",
+    "tabPayroll": "वेतन एक्सपोर्ट",
+    "clockIn": "क्लॉक इन",
+    "clockOut": "क्लॉक आउट",
+    "requestLeave": "अवकाश अनुरोध भेजें",
+    "addRoster": "शिफ्ट शेड्यूल करें",
+    "addTask": "कार्य सौंपें",
+    "exportPayroll": "वेतन CSV एक्सपोर्ट"
+  },
+  "menuSchedules": {
+    "title": "समय-आधारित मेनू, हैप्पी आवर और बल्क CSV",
+    "addSchedule": "मेनू शेड्यूल बनाएं",
+    "exportCsv": "मेनू CSV एक्सपोर्ट",
+    "importCsv": "बल्क मेनू CSV इम्पोर्ट"
   }
 }

@@ -104,6 +104,15 @@ model Tenant {
   recipeImportBatches  RecipeImportBatch[]
   expenses             Expense[]
   subscriptionPayments SubscriptionPayment[]
+  loyaltyProgram       LoyaltyProgram?
+  loyaltyTransactions  LoyaltyTransaction[]
+  customerFeedbacks    CustomerFeedback[]
+  crmCampaigns         CrmCampaign[]
+  staffAttendances     StaffAttendance[]
+  staffLeaveRequests   StaffLeaveRequest[]
+  staffShiftRosters    StaffShiftRoster[]
+  staffTasks           StaffTask[]
+  menuSchedules        MenuSchedule[]
 
   @@map("tenants")
 }
@@ -214,6 +223,12 @@ model Outlet {
   onlineOrders        OnlineOrder[]
   paymentTransactions PaymentTransaction[]
   expenses            Expense[]
+  customerFeedbacks   CustomerFeedback[]
+  staffAttendances    StaffAttendance[]
+  staffLeaveRequests  StaffLeaveRequest[]
+  staffShiftRosters   StaffShiftRoster[]
+  staffTasks          StaffTask[]
+  menuSchedules       MenuSchedule[]
   tableQrSessions     TableQrSession[]
 
   @@unique([tenantId, id])
@@ -230,16 +245,22 @@ model User {
   phone           String?
   passwordHash    String    @map("password_hash")
   pinHash         String?   @map("pin_hash")
-  preferredLocale String    @default("en-IN") @map("preferred_locale")
-  isActive        Boolean   @default(true) @map("is_active")
-  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
-  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(6)
+  preferredLocale    String    @default("en-IN") @map("preferred_locale")
+  hourlyRatePaise    BigInt    @default(0) @map("hourly_rate_paise")
+  monthlySalaryPaise BigInt    @default(0) @map("monthly_salary_paise")
+  isActive           Boolean   @default(true) @map("is_active")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt          DateTime? @map("deleted_at") @db.Timestamptz(6)
 
-  tenant        Tenant           @relation(fields: [tenantId], references: [id])
+  tenant        Tenant              @relation(fields: [tenantId], references: [id])
   outletRoles   UserOutletRole[]
   refreshTokens RefreshToken[]
   auditLogs     AuditLog[]
+  attendances   StaffAttendance[]
+  leaveRequests StaffLeaveRequest[]
+  shiftRosters  StaffShiftRoster[]
+  assignedTasks StaffTask[]         @relation("TaskAssignee")
 
   @@unique([tenantId, id])
   @@unique([tenantId, email])
@@ -1719,13 +1740,25 @@ model CustomerProfile {
   email           String?
   passwordHash    String?  @map("password_hash")
   preferredLocale String   @default("en-IN") @map("preferred_locale")
-  savedAddresses  Json     @default("[]") @map("saved_addresses")
-  whatsappOptIn   Boolean  @default(false) @map("whatsapp_opt_in")
-  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  savedAddresses       Json           @default("[]") @map("saved_addresses")
+  whatsappOptIn        Boolean        @default(false) @map("whatsapp_opt_in")
+  marketingConsent     Boolean        @default(false) @map("marketing_consent")
+  dateOfBirth          DateTime?      @map("date_of_birth") @db.Date
+  loyaltyPointsBalance Int            @default(0) @map("loyalty_points_balance")
+  totalSpendPaise      BigInt         @default(0) @map("total_spend_paise")
+  orderCount           Int            @default(0) @map("order_count")
+  lastOrderAt          DateTime?      @map("last_order_at") @db.Timestamptz(6)
+  membershipTier       MembershipTier @default(NONE) @map("membership_tier")
+  referralCode         String?        @map("referral_code")
+  referredByCustomerId String?        @map("referred_by_customer_id") @db.Uuid
+  notes                String?
+  createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  tenant       Tenant        @relation(fields: [tenantId], references: [id])
-  onlineOrders OnlineOrder[]
+  tenant              Tenant               @relation(fields: [tenantId], references: [id])
+  onlineOrders        OnlineOrder[]
+  loyaltyTransactions LoyaltyTransaction[]
+  feedbacks           CustomerFeedback[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, phone])
@@ -2050,4 +2083,229 @@ model SubscriptionPayment {
 
   @@index([tenantId, paidAt(sort: Desc)])
   @@map("subscription_payments")
+}
+
+// ============================================================================
+// PHASE 9: CRM, LOYALTY, EXTENDED STAFF OPERATIONS & MENU SCHEDULES
+// ============================================================================
+
+enum MembershipTier {
+  NONE
+  SILVER
+  GOLD
+  PLATINUM
+}
+
+enum LoyaltyTxnType {
+  EARN
+  REDEEM
+  BIRTHDAY_BONUS
+  REFERRAL_BONUS
+  ADJUSTMENT
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum StaffTaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+}
+
+enum MenuScheduleType {
+  HAPPY_HOUR
+  BREAKFAST
+  LUNCH
+  DINNER
+  SEASONAL
+  CUSTOM
+}
+
+model LoyaltyProgram {
+  id                  String   @id @default(uuid()) @db.Uuid
+  tenantId            String   @unique @map("tenant_id") @db.Uuid
+  pointsPer100Rupees  Int      @default(5) @map("points_per_100_rupees")
+  paisePerPointRedeem Int      @default(100) @map("paise_per_point_redeem")
+  minRedeemPoints     Int      @default(50) @map("min_redeem_points")
+  birthdayBonusPoints Int      @default(100) @map("birthday_bonus_points")
+  referralBonusPoints Int      @default(100) @map("referral_bonus_points")
+  isActive            Boolean  @default(true) @map("is_active")
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@map("loyalty_programs")
+}
+
+model LoyaltyTransaction {
+  id             String         @id @default(uuid()) @db.Uuid
+  tenantId       String         @map("tenant_id") @db.Uuid
+  customerId     String         @map("customer_id") @db.Uuid
+  txnType        LoyaltyTxnType @map("txn_type")
+  pointsDelta    Int            @map("points_delta")
+  balanceAfter   Int            @map("balance_after")
+  referenceOrder String?        @map("reference_order")
+  notes          String?
+  idempotencyKey String         @map("idempotency_key")
+  createdBy      String?        @map("created_by") @db.Uuid
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant   Tenant          @relation(fields: [tenantId], references: [id])
+  customer CustomerProfile @relation(fields: [tenantId, customerId], references: [tenantId, id])
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, customerId, createdAt(sort: Desc)])
+  @@map("loyalty_transactions")
+}
+
+model CustomerFeedback {
+  id         String   @id @default(uuid()) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  outletId   String   @map("outlet_id") @db.Uuid
+  customerId String   @map("customer_id") @db.Uuid
+  orderId    String?  @map("order_id") @db.Uuid
+  rating     Int
+  comment    String?
+  channel    String   @default("POS")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant   Tenant          @relation(fields: [tenantId], references: [id])
+  outlet   Outlet          @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  customer CustomerProfile @relation(fields: [tenantId, customerId], references: [tenantId, id])
+
+  @@index([tenantId, outletId, createdAt(sort: Desc)])
+  @@map("customer_feedbacks")
+}
+
+model CrmCampaign {
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  name            String
+  channel         String   @default("WHATSAPP")
+  segmentFilter   String   @default("ALL") @map("segment_filter")
+  messageTemplate String   @map("message_template")
+  targetCount     Int      @default(0) @map("target_count")
+  sentCount       Int      @default(0) @map("sent_count")
+  status          String   @default("DISPATCHED_MOCK")
+  createdBy       String   @map("created_by") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("crm_campaigns")
+}
+
+model StaffAttendance {
+  id            String    @id @default(uuid()) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  outletId      String    @map("outlet_id") @db.Uuid
+  userId        String    @map("user_id") @db.Uuid
+  clockInAt     DateTime  @default(now()) @map("clock_in_at") @db.Timestamptz(6)
+  clockOutAt    DateTime? @map("clock_out_at") @db.Timestamptz(6)
+  workedMinutes Int       @default(0) @map("worked_minutes")
+  status        String    @default("CLOCKED_IN")
+  notes         String?
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  outlet Outlet @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  user   User   @relation(fields: [tenantId, userId], references: [tenantId, id])
+
+  @@index([tenantId, outletId, clockInAt(sort: Desc)])
+  @@map("staff_attendances")
+}
+
+model StaffLeaveRequest {
+  id          String      @id @default(uuid()) @db.Uuid
+  tenantId    String      @map("tenant_id") @db.Uuid
+  outletId    String      @map("outlet_id") @db.Uuid
+  userId      String      @map("user_id") @db.Uuid
+  leaveType   String      @default("CASUAL") @map("leave_type")
+  fromDate    DateTime    @map("from_date") @db.Date
+  toDate      DateTime    @map("to_date") @db.Date
+  reason      String
+  status      LeaveStatus @default(PENDING)
+  reviewedBy  String?     @map("reviewed_by") @db.Uuid
+  reviewedAt  DateTime?   @map("reviewed_at") @db.Timestamptz(6)
+  reviewNotes String?     @map("review_notes")
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  outlet Outlet @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  user   User   @relation(fields: [tenantId, userId], references: [tenantId, id])
+
+  @@index([tenantId, outletId, status])
+  @@map("staff_leave_requests")
+}
+
+model StaffShiftRoster {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  outletId  String   @map("outlet_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  shiftDate DateTime @map("shift_date") @db.Date
+  startTime String   @map("start_time")
+  endTime   String   @map("end_time")
+  roleLabel String   @map("role_label")
+  notes     String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  outlet Outlet @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  user   User   @relation(fields: [tenantId, userId], references: [tenantId, id])
+
+  @@index([tenantId, outletId, shiftDate])
+  @@map("staff_shift_rosters")
+}
+
+model StaffTask {
+  id               String          @id @default(uuid()) @db.Uuid
+  tenantId         String          @map("tenant_id") @db.Uuid
+  outletId         String          @map("outlet_id") @db.Uuid
+  assignedToUserId String          @map("assigned_to_user_id") @db.Uuid
+  title            String
+  description      String?
+  priority         String          @default("NORMAL")
+  dueAt            DateTime?       @map("due_at") @db.Timestamptz(6)
+  status           StaffTaskStatus @default(TODO)
+  completedAt      DateTime?       @map("completed_at") @db.Timestamptz(6)
+  createdBy        String          @map("created_by") @db.Uuid
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant   Tenant @relation(fields: [tenantId], references: [id])
+  outlet   Outlet @relation(fields: [tenantId, outletId], references: [tenantId, id])
+  assignee User   @relation("TaskAssignee", fields: [tenantId, assignedToUserId], references: [tenantId, id])
+
+  @@index([tenantId, outletId, status])
+  @@map("staff_tasks")
+}
+
+model MenuSchedule {
+  id           String           @id @default(uuid()) @db.Uuid
+  tenantId     String           @map("tenant_id") @db.Uuid
+  outletId     String           @map("outlet_id") @db.Uuid
+  name         String
+  scheduleType MenuScheduleType @map("schedule_type")
+  daysOfWeek   Int[]            @default([0, 1, 2, 3, 4, 5, 6]) @map("days_of_week")
+  startTime    String           @map("start_time")
+  endTime      String           @map("end_time")
+  validFrom    DateTime?        @map("valid_from") @db.Timestamptz(6)
+  validTo      DateTime?        @map("valid_to") @db.Timestamptz(6)
+  discountBps  Int              @default(0) @map("discount_bps")
+  productIds   String[]         @default([]) @map("product_ids")
+  isActive     Boolean          @default(true) @map("is_active")
+  createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  outlet Outlet @relation(fields: [tenantId, outletId], references: [tenantId, id])
+
+  @@index([tenantId, outletId, isActive])
+  @@map("menu_schedules")
 }

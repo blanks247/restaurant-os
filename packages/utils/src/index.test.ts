@@ -5,6 +5,8 @@ import {
   calculateCouponDiscountPaise,
   calculateDeliveryChargePaise,
   calculateGst,
+  calculateLoyaltyEarnPoints,
+  calculateLoyaltyRedeemPaise,
   calculateOnlineOrderProfitability,
   calculatePnlEstimate,
   calculateRecipeCost,
@@ -12,10 +14,13 @@ import {
   calculateSaasMrrAndChurn,
   calculateShiftExpectedCashPaise,
   calculateSmartReorderMicro,
+  calculateStaffPayrollPaise,
+  classifyCustomerRfmSegment,
   classifyMenuEngineering,
   computeStockLineValuePaise,
   computeWeightedAverageCost,
   formatCurrency,
+  isMenuScheduleActiveNow,
   isValidOnlineOrderTransition,
   microUnitsToDisplay,
   parseBigIntStrict,
@@ -320,5 +325,68 @@ describe("Financial & GST Calculation Engine", () => {
     expect(saas.cancelledSubscriptions).toBe(1);
     expect(saas.mrrPaise).toBe(199900n + 333250n); // ₹1999 + ₹3332.50
     expect(saas.churnRateBps).toBe(3333); // 1 / 3 = 33.33%
+  });
+
+  it("calculates CRM RFM segmentation, loyalty earn/redeem, staff payroll & IST menu schedule windows", () => {
+    expect(
+      classifyCustomerRfmSegment({
+        daysSinceLastOrder: 5,
+        orderCount: 8,
+        totalSpendPaise: 350000n,
+      }),
+    ).toBe("CHAMPION");
+    expect(
+      classifyCustomerRfmSegment({
+        daysSinceLastOrder: 75,
+        orderCount: 2,
+        totalSpendPaise: 40000n,
+      }),
+    ).toBe("HIBERNATING");
+
+    expect(calculateLoyaltyEarnPoints({ netSpendPaise: 54000n, pointsPer100Rupees: 5 })).toBe(27);
+    expect(
+      calculateLoyaltyRedeemPaise({
+        pointsToRedeem: 60,
+        availablePoints: 100,
+        paisePerPoint: 100,
+        minRedeemPoints: 50,
+      }),
+    ).toEqual({ eligible: true, discountPaise: 6000n });
+    expect(
+      calculateLoyaltyRedeemPaise({
+        pointsToRedeem: 20,
+        availablePoints: 100,
+        paisePerPoint: 100,
+        minRedeemPoints: 50,
+      }).eligible,
+    ).toBe(false);
+
+    // Hourly payroll: 480 mins (8h) * ₹150/hr (15000 paise) = ₹1200 (120000 paise)
+    expect(
+      calculateStaffPayrollPaise({
+        workedMinutes: 480,
+        hourlyRatePaise: 15000n,
+        monthlySalaryPaise: 0n,
+        daysPresent: 1,
+      }),
+    ).toBe(120000n);
+
+    // Menu schedule IST window: 11:00 UTC = 16:30 IST (inside 16:00-19:00 Happy Hour)
+    expect(
+      isMenuScheduleActiveNow({
+        daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+        startTime: "16:00",
+        endTime: "19:00",
+        now: new Date("2026-12-09T11:00:00.000Z"),
+      }),
+    ).toBe(true);
+    expect(
+      isMenuScheduleActiveNow({
+        daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+        startTime: "16:00",
+        endTime: "19:00",
+        now: new Date("2026-12-09T06:00:00.000Z"), // 11:30 IST
+      }),
+    ).toBe(false);
   });
 });

@@ -4,7 +4,8 @@ import React, { useEffect, useState } from "react";
 import { formatCurrency } from "@restaurant-os/utils";
 import { AppShell } from "@/components/app-shell";
 import { useLocale } from "@/components/locale-provider";
-import { apiRequest, getActiveOutletId } from "@/lib/api";
+import { MenuSchedulesSection } from "@/components/menu-schedules-section";
+import { apiRequest, ensureActiveOutletId, getActiveOutletId } from "@/lib/api";
 
 interface Category {
   id: string;
@@ -36,6 +37,7 @@ export default function MenuPage() {
   const [priceRupees, setPriceRupees] = useState("120");
   const [dietaryType, setDietaryType] = useState<"VEG" | "NON_VEG" | "EGG">("VEG");
   const [message, setMessage] = useState<string | null>(null);
+  const [activeOutletId, setActiveOutletId] = useState("");
 
   async function loadMenu() {
     try {
@@ -58,7 +60,11 @@ export default function MenuPage() {
   }
 
   useEffect(() => {
-    loadMenu();
+    void (async () => {
+      const oid = await ensureActiveOutletId();
+      if (oid) setActiveOutletId(oid);
+      await loadMenu();
+    })();
   }, []);
 
   async function handleAddCategory(e: React.FormEvent) {
@@ -298,6 +304,7 @@ export default function MenuPage() {
             </div>
           )}
         </div>
+        <MenuSchedulesSection outletId={activeOutletId} onImported={() => void loadMenu()} />
       </div>
     </AppShell>
   );
