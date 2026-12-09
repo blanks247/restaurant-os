@@ -139,6 +139,7 @@ export default function InventoryPage() {
   const [counts, setCounts] = useState<StockCountRow[]>([]);
   const [transfers, setTransfers] = useState<TransferRow[]>([]);
   const [movements, setMovements] = useState<MovementRow[]>([]);
+  const [movementsCursor, setMovementsCursor] = useState<string | null>(null);
 
   const [notice, setNotice] = useState<string>("");
   const [error, setError] = useState<string>("");
@@ -199,7 +200,10 @@ export default function InventoryPage() {
           apiRequest<{ logs: WastageRow[] }>(`/api/v1/inventory/wastage?outletId=${oid}`),
           apiRequest<{ counts: StockCountRow[] }>(`/api/v1/inventory/counts?outletId=${oid}`),
           apiRequest<{ transfers: TransferRow[] }>(`/api/v1/inventory/transfers?outletId=${oid}`),
-          apiRequest<{ movements: MovementRow[] }>(`/api/v1/inventory/movements?outletId=${oid}`),
+          apiRequest<{
+            movements: MovementRow[];
+            pagination?: { nextCursor: string | null };
+          }>(`/api/v1/inventory/movements?outletId=${oid}&limit=25`),
         ]);
       setItems(itemsRes.items);
       setValuation(valRes);
@@ -208,6 +212,7 @@ export default function InventoryPage() {
       setCounts(cntRes.counts);
       setTransfers(trfRes.transfers);
       setMovements(movRes.movements);
+      setMovementsCursor(movRes.pagination?.nextCursor ?? null);
       if (itemsRes.items[0]) {
         setBatchItemId((prev) => prev || itemsRes.items[0].id);
         setWastageItemId((prev) => prev || itemsRes.items[0].id);
@@ -1172,6 +1177,26 @@ export default function InventoryPage() {
                 })}
               </tbody>
             </table>
+            {movementsCursor && (
+              <div className="border-t border-slate-100 p-3 text-center">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const more = await apiRequest<{
+                      movements: MovementRow[];
+                      pagination?: { nextCursor: string | null };
+                    }>(
+                      `/api/v1/inventory/movements?outletId=${outletId}&limit=25&cursor=${encodeURIComponent(movementsCursor)}`,
+                    );
+                    setMovements((prev) => [...prev, ...more.movements]);
+                    setMovementsCursor(more.pagination?.nextCursor ?? null);
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  {t("procurement.loadMore")}
+                </button>
+              </div>
+            )}
           </div>
         )}
 

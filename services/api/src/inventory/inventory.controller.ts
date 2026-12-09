@@ -275,15 +275,19 @@ export class InventoryController {
   async listMovements(
     @Query("outletId") queryOutletId: string,
     @Query("itemId") itemId: string | undefined,
+    @Query("movementType") movementType: string | undefined,
+    @Query("cursor") cursor: string | undefined,
+    @Query("limit") limit: string | undefined,
     @Req() req: TenantAuthenticatedRequest,
   ) {
     const outletId = req.activeOutletId ?? queryOutletId;
     return {
-      data: await this.inventoryService.listMovements(
-        req.user!,
-        outletId,
-        itemId || undefined,
-      ),
+      data: await this.inventoryService.listMovements(req.user!, outletId, {
+        itemId: itemId || undefined,
+        movementType: movementType || undefined,
+        cursor: cursor || undefined,
+        limit: limit ? Number(limit) : undefined,
+      }),
     };
   }
 

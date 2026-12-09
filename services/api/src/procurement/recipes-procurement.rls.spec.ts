@@ -1,4 +1,9 @@
-import { BadRequestException, ConflictException, ForbiddenException } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from "@nestjs/common";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PrismaClient, withTenantContext } from "@restaurant-os/database";
 import { generateUuidV7 } from "@restaurant-os/offline";
@@ -607,5 +612,165 @@ describe("Live PostgreSQL 16: Combined Milestone 6.2+6.3 Recipes, POS Deduction,
         outletAId,
       ),
     ).rejects.toThrow(ForbiddenException);
+  });
+
+  it("enforces cursor-based pagination boundaries, zero duplicates/gaps, filtering, supplier ledger pagination & cross-tenant cursor isolation", async () => {
+    const sugar = (await inventoryService.createItem(ownerA, {
+      sku: "RAW-SUGAR-PG",
+      nameI18n: { "en-IN": "Sugar" },
+      itemType: InventoryItemTypeDto.RAW_MATERIAL,
+      baseUnit: BaseUnitDto.GRAM,
+    })) as { id: string };
+
+    const sup = (await procurementService.createSupplier(ownerA, {
+      code: "SUP-PAG",
+      name: "Pagination Wholesale",
+    })) as { id: string };
+
+    // Create 5 Purchase Orders (approve 2 of them, keep 3 DRAFT)
+    const createdPoIds: string[] = [];
+    for (let i = 1; i <= 5; i++) {
+      const po = (await procurementService.createPurchaseOrder(ownerA, {
+        outletId: outletAId,
+        supplierId: sup.id,
+        items: [{ itemId: sugar.id, orderedMicro: "1000000", unitCostPaise: "5" }],
+      })) as { id: string };
+      createdPoIds.push(po.id);
+      if (i <= 2) {
+        await procurementService.approvePurchaseOrder(ownerA, po.id);
+      }
+    }
+
+    // Traverse POs for this supplier with limit=2 -> Page 1 (2), Page 2 (2), Page 3 (1, hasMore=false)
+    const p1 = (await procurementService.listPurchaseOrders(ownerA, outletAId, {
+      supplierId: sup.id,
+      limit: 2,
+    })) as {
+      purchaseOrders: Array<{ id: string }>;
+      pagination: { limit: number; hasMore: boolean; nextCursor: string | null };
+    };
+    expect(p1.purchaseOrders).toHaveLength(2);
+    expect(p1.pagination.hasMore).toBe(true);
+    expect(p1.pagination.nextCursor).toBeTruthy();
+
+    const p2 = (await procurementService.listPurchaseOrders(ownerA, outletAId, {
+      supplierId: sup.id,
+      limit: 2,
+      cursor: p1.pagination.nextCursor!,
+    })) as typeof p1;
+    expect(p2.purchaseOrders).toHaveLength(2);
+    expect(p2.pagination.hasMore).toBe(true);
+
+    const p3 = (await procurementService.listPurchaseOrders(ownerA, outletAId, {
+      supplierId: sup.id,
+      limit: 2,
+      cursor: p2.pagination.nextCursor!,
+    })) as typeof p1;
+    expect(p3.purchaseOrders).toHaveLength(1);
+    expect(p3.pagination.hasMore).toBe(false);
+    expect(p3.pagination.nextCursor).toBeNull();
+
+    // Zero duplicate IDs & zero missing records across all pages
+    const collectedPoIds = [
+      ...p1.purchaseOrders,
+      ...p2.purchaseOrders,
+      ...p3.purchaseOrders,
+    ].map((x) => x.id);
+    expect(new Set(collectedPoIds).size).toBe(5);
+    expect(new Set(collectedPoIds)).toEqual(new Set(createdPoIds));
+
+    // Filtering combined with cursor pagination: status=APPROVED returns exactly 2
+    const approvedOnly = (await procurementService.listPurchaseOrders(ownerA, outletAId, {
+      supplierId: sup.id,
+      status: "APPROVED",
+      limit: 10,
+    })) as typeof p1;
+    expect(approvedOnly.purchaseOrders).toHaveLength(2);
+    expect(approvedOnly.pagination.hasMore).toBe(false);
+
+    // Supplier Ledger cursor pagination across 2 invoices + 2 payments = 4 unified entries
+    const inv1 = (await procurementService.createSupplierInvoice(ownerA, {
+      outletId: outletAId,
+      supplierId: sup.id,
+      invoiceNumber: "PAG-INV-1",
+      subtotalPaise: "50000",
+      taxTotalPaise: "0",
+    })) as { id: string };
+    const inv2 = (await procurementService.createSupplierInvoice(ownerA, {
+      outletId: outletAId,
+      supplierId: sup.id,
+      invoiceNumber: "PAG-INV-2",
+      subtotalPaise: "50000",
+      taxTotalPaise: "0",
+    })) as { id: string };
+    await procurementService.recordSupplierPayment(ownerA, {
+      invoiceId: inv1.id,
+      amountPaise: "50000",
+      method: SupplierPaymentMethodDto.UPI,
+      idempotencyKey: generateUuidV7(),
+    });
+    await procurementService.recordSupplierPayment(ownerA, {
+      invoiceId: inv2.id,
+      amountPaise: "50000",
+      method: SupplierPaymentMethodDto.CASH,
+      idempotencyKey: generateUuidV7(),
+    });
+
+    const led1 = (await procurementService.getSupplierLedger(ownerA, sup.id, {
+      limit: 2,
+    })) as {
+      summary: { netOutstandingPaise: string };
+      entries: Array<{ id: string; entryType: string }>;
+      pagination: { hasMore: boolean; nextCursor: string | null };
+    };
+    expect(led1.summary.netOutstandingPaise).toBe("0");
+    expect(led1.entries).toHaveLength(2);
+    expect(led1.pagination.hasMore).toBe(true);
+
+    const led2 = (await procurementService.getSupplierLedger(ownerA, sup.id, {
+      limit: 2,
+      cursor: led1.pagination.nextCursor!,
+    })) as typeof led1;
+    expect(led2.entries).toHaveLength(2);
+    expect(led2.pagination.hasMore).toBe(false);
+    const ledgerIds = [...led1.entries, ...led2.entries].map((e) => e.id);
+    expect(new Set(ledgerIds).size).toBe(4);
+
+    // Stock movements cursor pagination (zero duplicates across pages)
+    const m1 = (await inventoryService.listMovements(ownerA, outletAId, {
+      limit: 2,
+    })) as {
+      movements: Array<{ id: string }>;
+      pagination: { hasMore: boolean; nextCursor: string | null };
+    };
+    expect(m1.movements).toHaveLength(2);
+    expect(m1.pagination.hasMore).toBe(true);
+    const m2 = (await inventoryService.listMovements(ownerA, outletAId, {
+      limit: 2,
+      cursor: m1.pagination.nextCursor!,
+    })) as typeof m1;
+    expect(m2.movements.length).toBeGreaterThan(0);
+    expect(
+      new Set([...m1.movements.map((m) => m.id), ...m2.movements.map((m) => m.id)]).size,
+    ).toBe(m1.movements.length + m2.movements.length);
+
+    // Cross-tenant cursor isolation: Tenant B passing Tenant A's valid cursor MUST get 0 rows!
+    const crossTenantPo = (await procurementService.listPurchaseOrders(ownerB, outletBId, {
+      cursor: p1.pagination.nextCursor!,
+      limit: 10,
+    })) as typeof p1;
+    expect(crossTenantPo.purchaseOrders).toHaveLength(0);
+    expect(crossTenantPo.pagination.hasMore).toBe(false);
+
+    const crossTenantMov = (await inventoryService.listMovements(ownerB, outletBId, {
+      cursor: m1.pagination.nextCursor!,
+      limit: 10,
+    })) as typeof m1;
+    expect(crossTenantMov.movements).toHaveLength(0);
+    expect(crossTenantMov.pagination.hasMore).toBe(false);
+
+    await expect(
+      procurementService.getSupplierLedger(ownerB, sup.id, { limit: 10 }),
+    ).rejects.toThrow(NotFoundException);
   });
 });

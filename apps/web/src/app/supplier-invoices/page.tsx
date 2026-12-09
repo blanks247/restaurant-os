@@ -23,6 +23,7 @@ export default function SupplierInvoicesPage() {
   const { locale, t } = useLocale();
   const [outletId, setOutletId] = useState("");
   const [invoices, setInvoices] = useState<InvRow[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [suppliers, setSuppliers] = useState<Array<{ id: string; name: string }>>([]);
   const [supplierId, setSupplierId] = useState("");
   const [invoiceNumber, setInvoiceNumber] = useState("");
@@ -36,10 +37,14 @@ export default function SupplierInvoicesPage() {
   const load = useCallback(async (oid: string) => {
     try {
       const [invRes, supRes] = await Promise.all([
-        apiRequest<{ invoices: InvRow[] }>(`/api/v1/supplier-invoices?outletId=${oid}`),
+        apiRequest<{
+          invoices: InvRow[];
+          pagination?: { nextCursor: string | null };
+        }>(`/api/v1/supplier-invoices?outletId=${oid}&limit=25`),
         apiRequest<{ suppliers: Array<{ id: string; name: string }> }>("/api/v1/suppliers"),
       ]);
       setInvoices(invRes.invoices);
+      setNextCursor(invRes.pagination?.nextCursor ?? null);
       setSuppliers(supRes.suppliers);
       if (supRes.suppliers[0]) setSupplierId((p) => p || supRes.suppliers[0].id);
     } catch (e) {
@@ -192,6 +197,24 @@ export default function SupplierInvoicesPage() {
             </tbody>
           </table>
         </div>
+        {nextCursor && (
+          <div className="text-center">
+            <button
+              type="button"
+              onClick={async () => {
+                const more = await apiRequest<{
+                  invoices: InvRow[];
+                  pagination?: { nextCursor: string | null };
+                }>(`/api/v1/supplier-invoices?outletId=${outletId}&limit=25&cursor=${encodeURIComponent(nextCursor)}`);
+                setInvoices((prev) => [...prev, ...more.invoices]);
+                setNextCursor(more.pagination?.nextCursor ?? null);
+              }}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              {t("procurement.loadMore")}
+            </button>
+          </div>
+        )}
       </div>
     </AppShell>
   );

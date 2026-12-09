@@ -33,6 +33,7 @@ export default function GrnPage() {
   const { locale, t } = useLocale();
   const [outletId, setOutletId] = useState("");
   const [grns, setGrns] = useState<GrnRow[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [suppliers, setSuppliers] = useState<Array<{ id: string; name: string }>>([]);
   const [pos, setPos] = useState<Array<{ id: string; poNumber: string; status: string; supplier: { id: string } }>>([]);
   const [items, setItems] = useState<Array<{ id: string; sku: string; nameI18n: Record<string, string> }>>([]);
@@ -53,7 +54,10 @@ export default function GrnPage() {
   const load = useCallback(async (oid: string) => {
     try {
       const [gRes, supRes, poRes, invRes] = await Promise.all([
-        apiRequest<{ grns: GrnRow[] }>(`/api/v1/grn?outletId=${oid}`),
+        apiRequest<{
+          grns: GrnRow[];
+          pagination?: { nextCursor: string | null };
+        }>(`/api/v1/grn?outletId=${oid}&limit=25`),
         apiRequest<{ suppliers: Array<{ id: string; name: string }> }>("/api/v1/suppliers"),
         apiRequest<{ purchaseOrders: Array<{ id: string; poNumber: string; status: string; supplier: { id: string } }> }>(
           `/api/v1/purchase-orders?outletId=${oid}`,
@@ -63,6 +67,7 @@ export default function GrnPage() {
         ),
       ]);
       setGrns(gRes.grns);
+      setNextCursor(gRes.pagination?.nextCursor ?? null);
       setSuppliers(supRes.suppliers);
       setPos(
         poRes.purchaseOrders.filter(
@@ -250,6 +255,24 @@ export default function GrnPage() {
                 </div>
               </div>
             ))
+          )}
+          {nextCursor && (
+            <div className="pt-2 text-center">
+              <button
+                type="button"
+                onClick={async () => {
+                  const more = await apiRequest<{
+                    grns: GrnRow[];
+                    pagination?: { nextCursor: string | null };
+                  }>(`/api/v1/grn?outletId=${outletId}&limit=25&cursor=${encodeURIComponent(nextCursor)}`);
+                  setGrns((prev) => [...prev, ...more.grns]);
+                  setNextCursor(more.pagination?.nextCursor ?? null);
+                }}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                {t("procurement.loadMore")}
+              </button>
+            </div>
           )}
         </div>
       </div>

@@ -22,6 +22,7 @@ export default function SupplierPaymentsPage() {
   const { locale, t } = useLocale();
   const [outletId, setOutletId] = useState("");
   const [payments, setPayments] = useState<PayRow[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [invoices, setInvoices] = useState<Array<{ id: string; invoiceNumber: string; status: string; supplier: { name: string } }>>([]);
   const [invoiceId, setInvoiceId] = useState("");
   const [amountRupees, setAmountRupees] = useState("500");
@@ -33,12 +34,16 @@ export default function SupplierPaymentsPage() {
   const load = useCallback(async (oid: string) => {
     try {
       const [payRes, invRes] = await Promise.all([
-        apiRequest<{ payments: PayRow[] }>(`/api/v1/supplier-payments?outletId=${oid}`),
+        apiRequest<{
+          payments: PayRow[];
+          pagination?: { nextCursor: string | null };
+        }>(`/api/v1/supplier-payments?outletId=${oid}&limit=25`),
         apiRequest<{ invoices: Array<{ id: string; invoiceNumber: string; status: string; supplier: { name: string } }> }>(
-          `/api/v1/supplier-invoices?outletId=${oid}`,
+          `/api/v1/supplier-invoices?outletId=${oid}&limit=50`,
         ),
       ]);
       setPayments(payRes.payments);
+      setNextCursor(payRes.pagination?.nextCursor ?? null);
       const unpaid = invRes.invoices.filter((i) => i.status !== "PAID");
       setInvoices(unpaid);
       if (unpaid[0]) setInvoiceId((p) => p || unpaid[0].id);
@@ -185,6 +190,24 @@ export default function SupplierPaymentsPage() {
             </tbody>
           </table>
         </div>
+        {nextCursor && (
+          <div className="text-center">
+            <button
+              type="button"
+              onClick={async () => {
+                const more = await apiRequest<{
+                  payments: PayRow[];
+                  pagination?: { nextCursor: string | null };
+                }>(`/api/v1/supplier-payments?outletId=${outletId}&limit=25&cursor=${encodeURIComponent(nextCursor)}`);
+                setPayments((prev) => [...prev, ...more.payments]);
+                setNextCursor(more.pagination?.nextCursor ?? null);
+              }}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              {t("procurement.loadMore")}
+            </button>
+          </div>
+        )}
       </div>
     </AppShell>
   );

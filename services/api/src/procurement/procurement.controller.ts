@@ -79,10 +79,19 @@ export class ProcurementController {
   @RequirePermissions(PERMISSIONS.INVENTORY_READ)
   async getSupplierLedger(
     @Param("supplierId") supplierId: string,
+    @Query("outletId") outletId: string | undefined,
+    @Query("entryType") entryType: "INVOICE" | "PAYMENT" | "RETURN" | undefined,
+    @Query("cursor") cursor: string | undefined,
+    @Query("limit") limit: string | undefined,
     @Req() req: TenantAuthenticatedRequest,
   ) {
     return {
-      data: await this.procurementService.getSupplierLedger(req.user!, supplierId),
+      data: await this.procurementService.getSupplierLedger(req.user!, supplierId, {
+        outletId: outletId || undefined,
+        entryType: entryType || undefined,
+        cursor: cursor || undefined,
+        limit: limit ? Number(limit) : undefined,
+      }),
     };
   }
 
@@ -91,11 +100,20 @@ export class ProcurementController {
   @RequirePermissions(PERMISSIONS.INVENTORY_READ)
   async listPurchaseOrders(
     @Query("outletId") queryOutletId: string,
+    @Query("status") status: string | undefined,
+    @Query("supplierId") supplierId: string | undefined,
+    @Query("cursor") cursor: string | undefined,
+    @Query("limit") limit: string | undefined,
     @Req() req: TenantAuthenticatedRequest,
   ) {
     const outletId = req.activeOutletId ?? queryOutletId;
     return {
-      data: await this.procurementService.listPurchaseOrders(req.user!, outletId),
+      data: await this.procurementService.listPurchaseOrders(req.user!, outletId, {
+        status: status || undefined,
+        supplierId: supplierId || undefined,
+        cursor: cursor || undefined,
+        limit: limit ? Number(limit) : undefined,
+      }),
     };
   }
 
@@ -149,10 +167,21 @@ export class ProcurementController {
   @RequirePermissions(PERMISSIONS.INVENTORY_READ)
   async listGrns(
     @Query("outletId") queryOutletId: string,
+    @Query("supplierId") supplierId: string | undefined,
+    @Query("purchaseOrderId") purchaseOrderId: string | undefined,
+    @Query("cursor") cursor: string | undefined,
+    @Query("limit") limit: string | undefined,
     @Req() req: TenantAuthenticatedRequest,
   ) {
     const outletId = req.activeOutletId ?? queryOutletId;
-    return { data: await this.procurementService.listGrns(req.user!, outletId) };
+    return {
+      data: await this.procurementService.listGrns(req.user!, outletId, {
+        supplierId: supplierId || undefined,
+        purchaseOrderId: purchaseOrderId || undefined,
+        cursor: cursor || undefined,
+        limit: limit ? Number(limit) : undefined,
+      }),
+    };
   }
 
   @Post("grn")
@@ -169,11 +198,20 @@ export class ProcurementController {
   @RequirePermissions(PERMISSIONS.INVENTORY_READ)
   async listSupplierInvoices(
     @Query("outletId") queryOutletId: string,
+    @Query("status") status: string | undefined,
+    @Query("supplierId") supplierId: string | undefined,
+    @Query("cursor") cursor: string | undefined,
+    @Query("limit") limit: string | undefined,
     @Req() req: TenantAuthenticatedRequest,
   ) {
     const outletId = req.activeOutletId ?? queryOutletId;
     return {
-      data: await this.procurementService.listSupplierInvoices(req.user!, outletId),
+      data: await this.procurementService.listSupplierInvoices(req.user!, outletId, {
+        status: status || undefined,
+        supplierId: supplierId || undefined,
+        cursor: cursor || undefined,
+        limit: limit ? Number(limit) : undefined,
+      }),
     };
   }
 
@@ -193,11 +231,20 @@ export class ProcurementController {
   @RequirePermissions(PERMISSIONS.INVENTORY_READ)
   async listSupplierPayments(
     @Query("outletId") queryOutletId: string,
+    @Query("supplierId") supplierId: string | undefined,
+    @Query("method") method: string | undefined,
+    @Query("cursor") cursor: string | undefined,
+    @Query("limit") limit: string | undefined,
     @Req() req: TenantAuthenticatedRequest,
   ) {
     const outletId = req.activeOutletId ?? queryOutletId;
     return {
-      data: await this.procurementService.listSupplierPayments(req.user!, outletId),
+      data: await this.procurementService.listSupplierPayments(req.user!, outletId, {
+        supplierId: supplierId || undefined,
+        method: method || undefined,
+        cursor: cursor || undefined,
+        limit: limit ? Number(limit) : undefined,
+      }),
     };
   }
 
@@ -217,11 +264,18 @@ export class ProcurementController {
   @RequirePermissions(PERMISSIONS.INVENTORY_READ)
   async listPurchaseReturns(
     @Query("outletId") queryOutletId: string,
+    @Query("supplierId") supplierId: string | undefined,
+    @Query("cursor") cursor: string | undefined,
+    @Query("limit") limit: string | undefined,
     @Req() req: TenantAuthenticatedRequest,
   ) {
     const outletId = req.activeOutletId ?? queryOutletId;
     return {
-      data: await this.procurementService.listPurchaseReturns(req.user!, outletId),
+      data: await this.procurementService.listPurchaseReturns(req.user!, outletId, {
+        supplierId: supplierId || undefined,
+        cursor: cursor || undefined,
+        limit: limit ? Number(limit) : undefined,
+      }),
     };
   }
 

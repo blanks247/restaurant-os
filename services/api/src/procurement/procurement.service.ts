@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { PrismaClient, withTenantContext } from "@restaurant-os/database";
+import { Prisma, PrismaClient, withTenantContext } from "@restaurant-os/database";
 import type { AuthenticatedTenantUser } from "@restaurant-os/types";
 import {
   calculateSmartReorderMicro,
@@ -14,6 +14,10 @@ import {
   parseBigIntStrict,
   serializeBigInts,
 } from "@restaurant-os/utils";
+import {
+  buildCursorPage,
+  normalizePageLimit,
+} from "../common/pagination.util";
 import { InventoryService } from "../inventory/inventory.service";
 import { getIndianFinancialYear } from "../pos/pos-billing.service";
 import { RecipesService } from "../recipes/recipes.service";
@@ -226,7 +230,43 @@ export class ProcurementService {
     return serializeBigInts(data);
   }
 
-  async getSupplierLedger(user: AuthenticatedTenantUser, supplierId: string) {
+  async getSupplierLedger(
+    user: AuthenticatedTenantUser,
+    supplierId: string,
+    options?: {
+      outletId?: string;
+      entryType?: "INVOICE" | "PAYMENT" | "RETURN";
+      cursor?: string;
+      limit?: number;
+    },
+  ) {
+    if (options?.outletId) {
+      this.assertOutletAccess(user, options.outletId);
+    }
+    const limit = normalizePageLimit(options?.limit, 25, 100);
+
+    // Parse optional composite cursor "<isoTimestamp>|<uuid>"
+    let cursorTime: Date | null = null;
+    let cursorId: string | null = null;
+    if (options?.cursor) {
+      const parts = options.cursor.split("|");
+      if (parts.length !== 2 || !/^[0-9a-f-]{36}$/i.test(parts[1])) {
+        throw new BadRequestException({
+          code: "INVALID_CURSOR",
+          message: "Invalid supplier ledger pagination cursor.",
+        });
+      }
+      const parsedDate = new Date(parts[0]);
+      if (Number.isNaN(parsedDate.getTime())) {
+        throw new BadRequestException({
+          code: "INVALID_CURSOR",
+          message: "Invalid timestamp in pagination cursor.",
+        });
+      }
+      cursorTime = parsedDate;
+      cursorId = parts[1];
+    }
+
     const ledger = await withTenantContext(
       this.prisma,
       user.tenantId,
@@ -240,29 +280,113 @@ export class ProcurementService {
             message: "Supplier not found.",
           });
         }
-        const [invoices, payments, returns] = await Promise.all([
-          tx.supplierInvoice.findMany({
-            where: { tenantId: user.tenantId, supplierId },
-            orderBy: { invoiceDate: "desc" },
+
+        const outletFilter = options?.outletId
+          ? { outletId: options.outletId }
+          : !user.isAllOutlets
+            ? { outletId: { in: user.allowedOutletIds } }
+            : {};
+
+        // Exact DB-level sums (never loads unbounded history into memory)
+        const [invAgg, payAgg, retAgg] = await Promise.all([
+          tx.supplierInvoice.aggregate({
+            where: { tenantId: user.tenantId, supplierId, ...outletFilter },
+            _sum: { totalPaise: true },
           }),
-          tx.supplierPayment.findMany({
-            where: { tenantId: user.tenantId, supplierId },
-            orderBy: { paidAt: "desc" },
+          tx.supplierPayment.aggregate({
+            where: { tenantId: user.tenantId, supplierId, ...outletFilter },
+            _sum: { amountPaise: true },
           }),
-          tx.purchaseReturn.findMany({
-            where: { tenantId: user.tenantId, supplierId },
-            orderBy: { createdAt: "desc" },
+          tx.purchaseReturn.aggregate({
+            where: { tenantId: user.tenantId, supplierId, ...outletFilter },
+            _sum: { totalDebitPaise: true },
           }),
         ]);
 
-        const totalInvoicedPaise = invoices.reduce((s, i) => s + i.totalPaise, 0n);
-        const totalPaidPaise = payments.reduce((s, p) => s + p.amountPaise, 0n);
-        const totalReturnsDebitPaise = returns.reduce(
-          (s, r) => s + r.totalDebitPaise,
-          0n,
-        );
+        const totalInvoicedPaise = invAgg._sum.totalPaise ?? 0n;
+        const totalPaidPaise = payAgg._sum.amountPaise ?? 0n;
+        const totalReturnsDebitPaise = retAgg._sum.totalDebitPaise ?? 0n;
         const netOutstandingPaise =
           totalInvoicedPaise - totalReturnsDebitPaise - totalPaidPaise;
+
+        // Unified chronologically ordered ledger stream with stable (event_time DESC, id DESC) cursor pagination
+        const allowedOutletIds = options?.outletId
+          ? [options.outletId]
+          : user.isAllOutlets
+            ? null
+            : user.allowedOutletIds;
+
+        const rawRows = await tx.$queryRaw<
+          Array<{
+            id: string;
+            entry_type: string;
+            reference_number: string;
+            outlet_id: string;
+            amount_paise: bigint;
+            direction: string;
+            status_or_method: string;
+            event_time: Date;
+          }>
+        >`
+          WITH combined AS (
+            SELECT
+              id,
+              'INVOICE'::text AS entry_type,
+              invoice_number AS reference_number,
+              outlet_id,
+              total_paise AS amount_paise,
+              'CREDIT'::text AS direction,
+              status::text AS status_or_method,
+              invoice_date AS event_time
+            FROM public.supplier_invoices
+            WHERE tenant_id = ${user.tenantId}::uuid
+              AND supplier_id = ${supplierId}::uuid
+            UNION ALL
+            SELECT
+              id,
+              'PAYMENT'::text AS entry_type,
+              COALESCE(reference_number, 'PAYMENT') AS reference_number,
+              outlet_id,
+              amount_paise,
+              'DEBIT'::text AS direction,
+              method::text AS status_or_method,
+              paid_at AS event_time
+            FROM public.supplier_payments
+            WHERE tenant_id = ${user.tenantId}::uuid
+              AND supplier_id = ${supplierId}::uuid
+            UNION ALL
+            SELECT
+              id,
+              'RETURN'::text AS entry_type,
+              return_number AS reference_number,
+              outlet_id,
+              total_debit_paise AS amount_paise,
+              'DEBIT'::text AS direction,
+              'PURCHASE_RETURN'::text AS status_or_method,
+              created_at AS event_time
+            FROM public.purchase_returns
+            WHERE tenant_id = ${user.tenantId}::uuid
+              AND supplier_id = ${supplierId}::uuid
+          )
+          SELECT id, entry_type, reference_number, outlet_id, amount_paise, direction, status_or_method, event_time
+          FROM combined
+          WHERE (${allowedOutletIds === null}::boolean OR outlet_id = ANY(${allowedOutletIds ?? []}::uuid[]))
+            AND (${options?.entryType ?? null}::text IS NULL OR entry_type = ${options?.entryType ?? null}::text)
+            AND (
+              ${cursorTime === null}::boolean
+              OR (event_time, id) < (${cursorTime ?? new Date(0)}::timestamptz, ${cursorId ?? "00000000-0000-0000-0000-000000000000"}::uuid)
+            )
+          ORDER BY event_time DESC, id DESC
+          LIMIT ${limit + 1}
+        `;
+
+        const hasMore = rawRows.length > limit;
+        const pageRows = hasMore ? rawRows.slice(0, limit) : rawRows;
+        const last = pageRows[pageRows.length - 1];
+        const nextCursor =
+          hasMore && last
+            ? `${last.event_time.toISOString()}|${last.id}`
+            : null;
 
         return {
           supplier,
@@ -273,9 +397,21 @@ export class ProcurementService {
             netOutstandingPaise:
               netOutstandingPaise > 0n ? netOutstandingPaise : 0n,
           },
-          invoices,
-          payments,
-          returns,
+          entries: pageRows.map((r) => ({
+            id: r.id,
+            entryType: r.entry_type,
+            referenceNumber: r.reference_number,
+            outletId: r.outlet_id,
+            amountPaise: r.amount_paise,
+            direction: r.direction,
+            statusOrMethod: r.status_or_method,
+            eventTime: r.event_time,
+          })),
+          pagination: {
+            limit,
+            hasMore,
+            nextCursor,
+          },
         };
       },
     );
@@ -492,14 +628,43 @@ export class ProcurementService {
     return serializeBigInts(updated);
   }
 
-  async listPurchaseOrders(user: AuthenticatedTenantUser, outletId: string) {
+  async listPurchaseOrders(
+    user: AuthenticatedTenantUser,
+    outletId: string,
+    options?: {
+      status?: string;
+      supplierId?: string;
+      cursor?: string;
+      limit?: number;
+    },
+  ) {
     this.assertOutletAccess(user, outletId);
-    const pos = await withTenantContext(
+    const limit = normalizePageLimit(options?.limit, 25, 100);
+    const result = await withTenantContext(
       this.prisma,
       user.tenantId,
-      async (tx) =>
-        tx.purchaseOrder.findMany({
-          where: { tenantId: user.tenantId, outletId },
+      async (tx) => {
+        if (options?.cursor) {
+          const exists = await tx.purchaseOrder.findFirst({
+            where: { id: options.cursor, tenantId: user.tenantId, outletId },
+            select: { id: true },
+          });
+          if (!exists) {
+            return { items: [], pagination: { limit, hasMore: false, nextCursor: null } };
+          }
+        }
+        const rows = await tx.purchaseOrder.findMany({
+          where: {
+            tenantId: user.tenantId,
+            outletId,
+            ...(options?.status
+              ? {
+                  status:
+                    options.status as Prisma.PurchaseOrderUncheckedCreateInput["status"],
+                }
+              : {}),
+            ...(options?.supplierId ? { supplierId: options.supplierId } : {}),
+          },
           include: {
             supplier: { select: { id: true, code: true, name: true, gstin: true } },
             outlet: { select: { id: true, code: true, name: true } },
@@ -509,11 +674,17 @@ export class ProcurementService {
               },
             },
           },
-          orderBy: { createdAt: "desc" },
-          take: 100,
-        }),
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          take: limit + 1,
+          ...(options?.cursor ? { cursor: { id: options.cursor }, skip: 1 } : {}),
+        });
+        return buildCursorPage(rows, limit);
+      },
     );
-    return serializeBigInts({ purchaseOrders: pos });
+    return serializeBigInts({
+      purchaseOrders: result.items,
+      pagination: result.pagination,
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -791,14 +962,40 @@ export class ProcurementService {
     return serializeBigInts(res);
   }
 
-  async listGrns(user: AuthenticatedTenantUser, outletId: string) {
+  async listGrns(
+    user: AuthenticatedTenantUser,
+    outletId: string,
+    options?: {
+      supplierId?: string;
+      purchaseOrderId?: string;
+      cursor?: string;
+      limit?: number;
+    },
+  ) {
     this.assertOutletAccess(user, outletId);
-    const grns = await withTenantContext(
+    const limit = normalizePageLimit(options?.limit, 25, 100);
+    const result = await withTenantContext(
       this.prisma,
       user.tenantId,
-      async (tx) =>
-        tx.goodsReceivedNote.findMany({
-          where: { tenantId: user.tenantId, outletId },
+      async (tx) => {
+        if (options?.cursor) {
+          const exists = await tx.goodsReceivedNote.findFirst({
+            where: { id: options.cursor, tenantId: user.tenantId, outletId },
+            select: { id: true },
+          });
+          if (!exists) {
+            return { items: [], pagination: { limit, hasMore: false, nextCursor: null } };
+          }
+        }
+        const rows = await tx.goodsReceivedNote.findMany({
+          where: {
+            tenantId: user.tenantId,
+            outletId,
+            ...(options?.supplierId ? { supplierId: options.supplierId } : {}),
+            ...(options?.purchaseOrderId
+              ? { purchaseOrderId: options.purchaseOrderId }
+              : {}),
+          },
           include: {
             supplier: { select: { id: true, code: true, name: true } },
             purchaseOrder: { select: { id: true, poNumber: true, status: true } },
@@ -808,11 +1005,17 @@ export class ProcurementService {
               },
             },
           },
-          orderBy: { receivedAt: "desc" },
-          take: 100,
-        }),
+          orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
+          take: limit + 1,
+          ...(options?.cursor ? { cursor: { id: options.cursor }, skip: 1 } : {}),
+        });
+        return buildCursorPage(rows, limit);
+      },
     );
-    return serializeBigInts({ grns });
+    return serializeBigInts({
+      grns: result.items,
+      pagination: result.pagination,
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -891,23 +1094,58 @@ export class ProcurementService {
     return serializeBigInts(invoice);
   }
 
-  async listSupplierInvoices(user: AuthenticatedTenantUser, outletId: string) {
+  async listSupplierInvoices(
+    user: AuthenticatedTenantUser,
+    outletId: string,
+    options?: {
+      status?: string;
+      supplierId?: string;
+      cursor?: string;
+      limit?: number;
+    },
+  ) {
     this.assertOutletAccess(user, outletId);
-    const invoices = await withTenantContext(
+    const limit = normalizePageLimit(options?.limit, 25, 100);
+    const result = await withTenantContext(
       this.prisma,
       user.tenantId,
-      async (tx) =>
-        tx.supplierInvoice.findMany({
-          where: { tenantId: user.tenantId, outletId },
+      async (tx) => {
+        if (options?.cursor) {
+          const exists = await tx.supplierInvoice.findFirst({
+            where: { id: options.cursor, tenantId: user.tenantId, outletId },
+            select: { id: true },
+          });
+          if (!exists) {
+            return { items: [], pagination: { limit, hasMore: false, nextCursor: null } };
+          }
+        }
+        const rows = await tx.supplierInvoice.findMany({
+          where: {
+            tenantId: user.tenantId,
+            outletId,
+            ...(options?.status
+              ? {
+                  status:
+                    options.status as Prisma.SupplierInvoiceUncheckedCreateInput["status"],
+                }
+              : {}),
+            ...(options?.supplierId ? { supplierId: options.supplierId } : {}),
+          },
           include: {
             supplier: { select: { id: true, code: true, name: true } },
             grn: { select: { id: true, grnNumber: true } },
           },
-          orderBy: { invoiceDate: "desc" },
-          take: 100,
-        }),
+          orderBy: [{ invoiceDate: "desc" }, { id: "desc" }],
+          take: limit + 1,
+          ...(options?.cursor ? { cursor: { id: options.cursor }, skip: 1 } : {}),
+        });
+        return buildCursorPage(rows, limit);
+      },
     );
-    return serializeBigInts({ invoices });
+    return serializeBigInts({
+      invoices: result.items,
+      pagination: result.pagination,
+    });
   }
 
   async recordSupplierPayment(
@@ -994,23 +1232,58 @@ export class ProcurementService {
     return serializeBigInts(res);
   }
 
-  async listSupplierPayments(user: AuthenticatedTenantUser, outletId: string) {
+  async listSupplierPayments(
+    user: AuthenticatedTenantUser,
+    outletId: string,
+    options?: {
+      supplierId?: string;
+      method?: string;
+      cursor?: string;
+      limit?: number;
+    },
+  ) {
     this.assertOutletAccess(user, outletId);
-    const payments = await withTenantContext(
+    const limit = normalizePageLimit(options?.limit, 25, 100);
+    const result = await withTenantContext(
       this.prisma,
       user.tenantId,
-      async (tx) =>
-        tx.supplierPayment.findMany({
-          where: { tenantId: user.tenantId, outletId },
+      async (tx) => {
+        if (options?.cursor) {
+          const exists = await tx.supplierPayment.findFirst({
+            where: { id: options.cursor, tenantId: user.tenantId, outletId },
+            select: { id: true },
+          });
+          if (!exists) {
+            return { items: [], pagination: { limit, hasMore: false, nextCursor: null } };
+          }
+        }
+        const rows = await tx.supplierPayment.findMany({
+          where: {
+            tenantId: user.tenantId,
+            outletId,
+            ...(options?.supplierId ? { supplierId: options.supplierId } : {}),
+            ...(options?.method
+              ? {
+                  method:
+                    options.method as Prisma.SupplierPaymentUncheckedCreateInput["method"],
+                }
+              : {}),
+          },
           include: {
             supplier: { select: { id: true, code: true, name: true } },
             invoice: { select: { id: true, invoiceNumber: true, status: true } },
           },
-          orderBy: { paidAt: "desc" },
-          take: 100,
-        }),
+          orderBy: [{ paidAt: "desc" }, { id: "desc" }],
+          take: limit + 1,
+          ...(options?.cursor ? { cursor: { id: options.cursor }, skip: 1 } : {}),
+        });
+        return buildCursorPage(rows, limit);
+      },
     );
-    return serializeBigInts({ payments });
+    return serializeBigInts({
+      payments: result.items,
+      pagination: result.pagination,
+    });
   }
 
   async createPurchaseReturn(
@@ -1125,14 +1398,36 @@ export class ProcurementService {
     return serializeBigInts(res);
   }
 
-  async listPurchaseReturns(user: AuthenticatedTenantUser, outletId: string) {
+  async listPurchaseReturns(
+    user: AuthenticatedTenantUser,
+    outletId: string,
+    options?: {
+      supplierId?: string;
+      cursor?: string;
+      limit?: number;
+    },
+  ) {
     this.assertOutletAccess(user, outletId);
-    const returns = await withTenantContext(
+    const limit = normalizePageLimit(options?.limit, 25, 100);
+    const result = await withTenantContext(
       this.prisma,
       user.tenantId,
-      async (tx) =>
-        tx.purchaseReturn.findMany({
-          where: { tenantId: user.tenantId, outletId },
+      async (tx) => {
+        if (options?.cursor) {
+          const exists = await tx.purchaseReturn.findFirst({
+            where: { id: options.cursor, tenantId: user.tenantId, outletId },
+            select: { id: true },
+          });
+          if (!exists) {
+            return { items: [], pagination: { limit, hasMore: false, nextCursor: null } };
+          }
+        }
+        const rows = await tx.purchaseReturn.findMany({
+          where: {
+            tenantId: user.tenantId,
+            outletId,
+            ...(options?.supplierId ? { supplierId: options.supplierId } : {}),
+          },
           include: {
             supplier: { select: { id: true, code: true, name: true } },
             invoice: { select: { id: true, invoiceNumber: true } },
@@ -1142,11 +1437,17 @@ export class ProcurementService {
               },
             },
           },
-          orderBy: { createdAt: "desc" },
-          take: 100,
-        }),
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          take: limit + 1,
+          ...(options?.cursor ? { cursor: { id: options.cursor }, skip: 1 } : {}),
+        });
+        return buildCursorPage(rows, limit);
+      },
     );
-    return serializeBigInts({ returns });
+    return serializeBigInts({
+      returns: result.items,
+      pagination: result.pagination,
+    });
   }
 
   // ---------------------------------------------------------------------------

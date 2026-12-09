@@ -133,5 +133,11 @@ To prevent IEEE-754 floating-point drift and `Number.MAX_SAFE_INTEGER` precision
 - `GET /api/v1/inventory/wastage` / `POST /api/v1/inventory/wastage` — Wastage logging with mandatory reason codes and automatic FEFO deduction.
 - `GET /api/v1/inventory/counts` / `POST /api/v1/inventory/counts` / `POST /api/v1/inventory/counts/:countId/approve` — Physical stock count & variance approval.
 - `GET /api/v1/inventory/transfers` / `POST /api/v1/inventory/transfers` / `POST .../dispatch` / `POST .../receive` / `POST .../cancel` — Inter-outlet transfers with in-transit accounting, idempotency, and cancellation reversal.
-- `GET /api/v1/inventory/movements` — Read-only append-only stock ledger (PostgreSQL trigger blocks `UPDATE` and `DELETE`).
+- `GET /api/v1/inventory/movements` — Read-only append-only stock ledger (PostgreSQL trigger blocks `UPDATE` and `DELETE`), cursor-paginated (`cursor`, `limit`, `itemId`, `movementType`).
 - `GET /api/v1/inventory/valuation` & `GET /api/v1/inventory/reconcile` — Moving WAC valuation summary & balance-vs-ledger reconciliation.
+
+### Cursor-Based Pagination Contract (Phase 6 Procurement & Ledgers)
+All procurement history endpoints (`GET /api/v1/purchase-orders`, `/grn`, `/supplier-invoices`, `/supplier-payments`, `/purchase-returns`), `GET /api/v1/inventory/movements`, and `GET /api/v1/suppliers/:supplierId/ledger` enforce bounded cursor-based pagination (default `limit=25`, max `limit=100`) with deterministic composite ordering `(timestamp DESC, id DESC)`:
+- **Request Query Params:** `cursor` (opaque ID or `<isoTimestamp>|<uuid>` for unified supplier ledger), `limit` (`1..100`), plus resource filters (`status`, `supplierId`, `method`, `movementType`, `entryType`).
+- **Response Metadata:** `pagination: { limit: number, hasMore: boolean, nextCursor: string | null }`.
+- **Tenant & Outlet Isolation:** Cursors are validated within `withTenantContext()` under PostgreSQL `FORCE ROW LEVEL SECURITY` and outlet scope; supplying a cursor belonging to another tenant or outlet returns an empty page (`[]`, `hasMore: false`).

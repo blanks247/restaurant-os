@@ -18,6 +18,10 @@ import {
   parseBigIntStrict,
   serializeBigInts,
 } from "@restaurant-os/utils";
+import {
+  buildCursorPage,
+  normalizePageLimit,
+} from "../common/pagination.util";
 import { AuditLogService } from "../security/audit-log.service";
 import type {
   AddBatchDto,
@@ -1562,28 +1566,55 @@ export class InventoryService {
   async listMovements(
     user: AuthenticatedTenantUser,
     outletId: string,
-    itemId?: string,
+    options?: {
+      itemId?: string;
+      movementType?: string;
+      cursor?: string;
+      limit?: number;
+    },
   ) {
     this.assertOutletAccess(user, outletId);
-    const movements = await withTenantContext(
+    const limit = normalizePageLimit(options?.limit, 25, 100);
+    const result = await withTenantContext(
       this.prisma,
       user.tenantId,
-      async (tx) =>
-        tx.stockMovement.findMany({
+      async (tx) => {
+        if (options?.cursor) {
+          const exists = await tx.stockMovement.findFirst({
+            where: { id: options.cursor, tenantId: user.tenantId, outletId },
+            select: { id: true },
+          });
+          if (!exists) {
+            return { items: [], pagination: { limit, hasMore: false, nextCursor: null } };
+          }
+        }
+        const rows = await tx.stockMovement.findMany({
           where: {
             tenantId: user.tenantId,
             outletId,
-            ...(itemId ? { itemId } : {}),
+            ...(options?.itemId ? { itemId: options.itemId } : {}),
+            ...(options?.movementType
+              ? {
+                  movementType:
+                    options.movementType as Prisma.StockMovementUncheckedCreateInput["movementType"],
+                }
+              : {}),
           },
           include: {
             item: { select: { id: true, sku: true, nameI18n: true, baseUnit: true } },
             batch: { select: { id: true, batchNumber: true } },
           },
-          orderBy: { createdAt: "desc" },
-          take: 150,
-        }),
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          take: limit + 1,
+          ...(options?.cursor ? { cursor: { id: options.cursor }, skip: 1 } : {}),
+        });
+        return buildCursorPage(rows, limit);
+      },
     );
-    return serializeBigInts({ movements });
+    return serializeBigInts({
+      movements: result.items,
+      pagination: result.pagination,
+    });
   }
 
   async getValuationSummary(user: AuthenticatedTenantUser, outletId: string) {

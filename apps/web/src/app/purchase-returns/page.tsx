@@ -21,6 +21,7 @@ export default function PurchaseReturnsPage() {
   const { locale, t } = useLocale();
   const [outletId, setOutletId] = useState("");
   const [returns, setReturns] = useState<ReturnRow[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [suppliers, setSuppliers] = useState<Array<{ id: string; name: string }>>([]);
   const [items, setItems] = useState<Array<{ id: string; sku: string; nameI18n: Record<string, string> }>>([]);
   const [supplierId, setSupplierId] = useState("");
@@ -37,13 +38,17 @@ export default function PurchaseReturnsPage() {
   const load = useCallback(async (oid: string) => {
     try {
       const [rRes, supRes, invRes] = await Promise.all([
-        apiRequest<{ returns: ReturnRow[] }>(`/api/v1/purchase-returns?outletId=${oid}`),
+        apiRequest<{
+          returns: ReturnRow[];
+          pagination?: { nextCursor: string | null };
+        }>(`/api/v1/purchase-returns?outletId=${oid}&limit=25`),
         apiRequest<{ suppliers: Array<{ id: string; name: string }> }>("/api/v1/suppliers"),
         apiRequest<{ items: Array<{ id: string; sku: string; nameI18n: Record<string, string> }> }>(
           `/api/v1/inventory/items?outletId=${oid}`,
         ),
       ]);
       setReturns(rRes.returns);
+      setNextCursor(rRes.pagination?.nextCursor ?? null);
       setSuppliers(supRes.suppliers);
       setItems(invRes.items);
       if (supRes.suppliers[0]) setSupplierId((p) => p || supRes.suppliers[0].id);
@@ -202,6 +207,24 @@ export default function PurchaseReturnsPage() {
             </tbody>
           </table>
         </div>
+        {nextCursor && (
+          <div className="text-center">
+            <button
+              type="button"
+              onClick={async () => {
+                const more = await apiRequest<{
+                  returns: ReturnRow[];
+                  pagination?: { nextCursor: string | null };
+                }>(`/api/v1/purchase-returns?outletId=${outletId}&limit=25&cursor=${encodeURIComponent(nextCursor)}`);
+                setReturns((prev) => [...prev, ...more.returns]);
+                setNextCursor(more.pagination?.nextCursor ?? null);
+              }}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              {t("procurement.loadMore")}
+            </button>
+          </div>
+        )}
       </div>
     </AppShell>
   );

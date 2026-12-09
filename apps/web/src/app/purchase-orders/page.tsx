@@ -30,6 +30,7 @@ export default function PurchaseOrdersPage() {
   const { locale, t } = useLocale();
   const [outletId, setOutletId] = useState("");
   const [pos, setPos] = useState<PoRow[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [suppliers, setSuppliers] = useState<Array<{ id: string; name: string; code: string }>>([]);
   const [items, setItems] = useState<Array<{ id: string; sku: string; nameI18n: Record<string, string> }>>([]);
   const [supplierId, setSupplierId] = useState("");
@@ -46,13 +47,17 @@ export default function PurchaseOrdersPage() {
   const load = useCallback(async (oid: string) => {
     try {
       const [poRes, supRes, invRes] = await Promise.all([
-        apiRequest<{ purchaseOrders: PoRow[] }>(`/api/v1/purchase-orders?outletId=${oid}`),
+        apiRequest<{
+          purchaseOrders: PoRow[];
+          pagination?: { hasMore: boolean; nextCursor: string | null };
+        }>(`/api/v1/purchase-orders?outletId=${oid}&limit=25`),
         apiRequest<{ suppliers: Array<{ id: string; name: string; code: string }> }>("/api/v1/suppliers"),
         apiRequest<{ items: Array<{ id: string; sku: string; nameI18n: Record<string, string> }> }>(
           `/api/v1/inventory/items?outletId=${oid}`,
         ),
       ]);
       setPos(poRes.purchaseOrders);
+      setNextCursor(poRes.pagination?.nextCursor ?? null);
       setSuppliers(supRes.suppliers);
       setItems(invRes.items);
       if (supRes.suppliers[0]) setSupplierId((p) => p || supRes.suppliers[0].id);
@@ -250,6 +255,24 @@ export default function PurchaseOrdersPage() {
                 </div>
               </div>
             ))
+          )}
+          {nextCursor && (
+            <div className="pt-2 text-center">
+              <button
+                type="button"
+                onClick={async () => {
+                  const more = await apiRequest<{
+                    purchaseOrders: PoRow[];
+                    pagination?: { nextCursor: string | null };
+                  }>(`/api/v1/purchase-orders?outletId=${outletId}&limit=25&cursor=${encodeURIComponent(nextCursor)}`);
+                  setPos((prev) => [...prev, ...more.purchaseOrders]);
+                  setNextCursor(more.pagination?.nextCursor ?? null);
+                }}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                {t("procurement.loadMore")}
+              </button>
+            </div>
           )}
         </div>
       </div>
