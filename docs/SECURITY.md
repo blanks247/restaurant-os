@@ -79,3 +79,7 @@ Permissions are granular and configurable per tenant. Below are the 7 system-see
 - **Isolated SaaS Super Admin Plane:** `SuperAdminAuthGuard` enforces `scope: "SUPER_ADMIN"` and `audience: "restaurantos-super-admin"` signed with an isolated secret (`SUPER_ADMIN_JWT_SECRET`), rejecting restaurant tenant JWTs. `platform_audit_logs` is protected by a PostgreSQL `BEFORE UPDATE OR DELETE` immutability trigger.
 - **Financial & Loyalty Ledger Immutability:** PostgreSQL `BEFORE DELETE` triggers protect `online_orders`, `payment_transactions`, `expenses`, and `subscription_payments`; `BEFORE UPDATE OR DELETE` triggers protect `loyalty_transactions` and `platform_audit_logs`.
 - **Consent Enforcement:** CRM campaigns strictly filter `marketing_consent = true` at the database query level.
+- **Phase 10 AI Assistant & BI Safety:**
+  - `ai_conversations` and `ai_messages` enforce `ENABLE` + `FORCE ROW LEVEL SECURITY` with composite `(tenant_id, id)` isolation.
+  - All `/api/v1/bi/*` and `/api/v1/ai-assistant/*` routes require `FINANCE_REPORTS_READ` RBAC permission and server-side outlet authorization (`assertOutletAccess`).
+  - Zero unrestricted SQL execution: the AI assistant strictly invokes validated server-side NestJS services (`AnalyticsService`, `FinanceService`, `BiService`, `ProcurementService`) within `withTenantContext()`, never trusts client/AI-supplied tenant IDs, applies per-user rate limiting, masks PII, and requires explicit environment variables (`AI_PROVIDER`, `AI_API_KEY`) for external LLM phrasing (zero hardcoded secrets).

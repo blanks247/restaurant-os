@@ -914,3 +914,248 @@ export function isMenuScheduleActiveNow(params: {
   const endMins = (eh || 0) * 60 + (em || 0);
   return curMins >= startMins && curMins <= endMins;
 }
+
+// ============================================================================
+// PHASE 10: RESTAURANT HEALTH SCORE, EXPLAINABLE FORECASTING & ANOMALIES
+// ============================================================================
+
+export interface RestaurantHealthInput {
+  billCount: number;
+  netSalesPaise: bigint;
+  cogsPaise: bigint;
+  operatingExpensesPaise: bigint;
+  wastageCostPaise: bigint;
+  totalInventoryItems: number;
+  lowStockItems: number;
+  repeatRateBps: number;
+}
+
+export interface RestaurantHealthResult {
+  status: "COMPUTED" | "INSUFFICIENT_DATA";
+  overallScore: number; // 0..100
+  grade: "A" | "B" | "C" | "D" | "N/A";
+  components: {
+    foodCostScore: number;
+    operatingMarginScore: number;
+    wastageControlScore: number;
+    inventoryHealthScore: number;
+    customerRetentionScore: number;
+  };
+  recommendations: string[];
+}
+
+export function calculateRestaurantHealthScore(
+  input: RestaurantHealthInput,
+): RestaurantHealthResult {
+  if (input.billCount < 3 || input.netSalesPaise <= 0n) {
+    return {
+      status: "INSUFFICIENT_DATA",
+      overallScore: 0,
+      grade: "N/A",
+      components: {
+        foodCostScore: 0,
+        operatingMarginScore: 0,
+        wastageControlScore: 0,
+        inventoryHealthScore: 0,
+        customerRetentionScore: 0,
+      },
+      recommendations: [
+        "Record at least 3 finalized bills to compute a reliable Restaurant Health Score.",
+      ],
+    };
+  }
+
+  const foodCostPct = Number((input.cogsPaise * 10000n) / input.netSalesPaise) / 100;
+  const opProfit = input.netSalesPaise - input.cogsPaise - input.operatingExpensesPaise;
+  const opMarginPct = Number((opProfit * 10000n) / input.netSalesPaise) / 100;
+  const wastagePct = Number((input.wastageCostPaise * 10000n) / input.netSalesPaise) / 100;
+
+  // 1. Food cost target <= 32% -> 100, >= 55% -> 20
+  const foodCostScore = Math.max(
+    10,
+    Math.min(100, Math.round(100 - Math.max(0, foodCostPct - 32) * 3.5)),
+  );
+  // 2. Operating margin >= 20% -> 100, <= 0% -> 20
+  const operatingMarginScore = Math.max(
+    10,
+    Math.min(100, Math.round(20 + Math.max(0, Math.min(25, opMarginPct)) * 3.2)),
+  );
+  // 3. Wastage <= 1% -> 100, >= 8% -> 15
+  const wastageControlScore = Math.max(
+    15,
+    Math.min(100, Math.round(100 - Math.max(0, wastagePct - 1) * 12)),
+  );
+  // 4. Inventory health: ratio of non-low-stock items
+  const inventoryHealthScore =
+    input.totalInventoryItems > 0
+      ? Math.max(
+          20,
+          Math.round(
+            ((input.totalInventoryItems - input.lowStockItems) /
+              input.totalInventoryItems) *
+              100,
+          ),
+        )
+      : 80;
+  // 5. Repeat rate: 40%+ -> 100
+  const repeatPct = input.repeatRateBps / 100;
+  const customerRetentionScore = Math.max(
+    20,
+    Math.min(100, Math.round(20 + Math.min(40, repeatPct) * 2)),
+  );
+
+  const overallScore = Math.round(
+    foodCostScore * 0.25 +
+      operatingMarginScore * 0.25 +
+      wastageControlScore * 0.2 +
+      inventoryHealthScore * 0.15 +
+      customerRetentionScore * 0.15,
+  );
+
+  const grade =
+    overallScore >= 80 ? "A" : overallScore >= 65 ? "B" : overallScore >= 50 ? "C" : "D";
+
+  const recommendations: string[] = [];
+  if (foodCostPct > 35) {
+    recommendations.push(
+      `Food cost is ${foodCostPct.toFixed(1)}% (above 35% target); review high-cost recipes and supplier prices.`,
+    );
+  }
+  if (wastagePct > 2) {
+    recommendations.push(
+      `Wastage is ${wastagePct.toFixed(1)}% of net sales; audit FEFO expiry batches and prep portions.`,
+    );
+  }
+  if (input.lowStockItems > 0) {
+    recommendations.push(
+      `${input.lowStockItems} inventory item(s) are below minimum par level; review Smart Reorder suggestions.`,
+    );
+  }
+  if (opMarginPct < 10) {
+    recommendations.push(
+      `Estimated operating margin is ${opMarginPct.toFixed(1)}%; review operating expenses and discount leakage.`,
+    );
+  }
+  if (recommendations.length === 0) {
+    recommendations.push("Core operational metrics are within healthy target thresholds.");
+  }
+
+  return {
+    status: "COMPUTED",
+    overallScore,
+    grade,
+    components: {
+      foodCostScore,
+      operatingMarginScore,
+      wastageControlScore,
+      inventoryHealthScore,
+      customerRetentionScore,
+    },
+    recommendations,
+  };
+}
+
+export interface DailySalesPoint {
+  date: string; // YYYY-MM-DD
+  salesPaise: bigint;
+  billCount: number;
+}
+
+export interface SalesForecastResult {
+  dataSufficiency: "INSUFFICIENT" | "LOW" | "SUFFICIENT";
+  horizonDays: number;
+  historicalDaysUsed: number;
+  projectedTotalSalesPaise: bigint;
+  projectedDailyAvgSalesPaise: bigint;
+  projectedDailyAvgBills: number;
+  trendDirection: "UP" | "FLAT" | "DOWN";
+  basisExplanation: string;
+  disclaimer: string;
+}
+
+export function calculateSalesForecast(params: {
+  history: DailySalesPoint[];
+  horizonDays: number;
+}): SalesForecastResult {
+  const days = params.history.length;
+  const horizon = Math.max(1, Math.min(90, params.horizonDays));
+
+  if (days < 3) {
+    return {
+      dataSufficiency: "INSUFFICIENT",
+      horizonDays: horizon,
+      historicalDaysUsed: days,
+      projectedTotalSalesPaise: 0n,
+      projectedDailyAvgSalesPaise: 0n,
+      projectedDailyAvgBills: 0,
+      trendDirection: "FLAT",
+      basisExplanation: `Only ${days} active sales day(s) recorded; at least 3 days of historical data are required for a baseline forecast.`,
+      disclaimer:
+        "Operational estimate only — insufficient historical sales data to project reliably.",
+    };
+  }
+
+  const sorted = [...params.history].sort((a, b) => a.date.localeCompare(b.date));
+  let totalSales = 0n;
+  let totalBills = 0;
+  for (const p of sorted) {
+    totalSales += p.salesPaise;
+    totalBills += p.billCount;
+  }
+
+  const avgDailySales = totalSales / BigInt(days);
+  const avgDailyBills = Math.round((totalBills / days) * 10) / 10;
+
+  // Compare second half vs first half to detect trend direction
+  const mid = Math.floor(days / 2);
+  let firstHalf = 0n;
+  let secondHalf = 0n;
+  for (let i = 0; i < mid; i++) firstHalf += sorted[i].salesPaise;
+  for (let i = mid; i < days; i++) secondHalf += sorted[i].salesPaise;
+  const firstAvg = mid > 0 ? firstHalf / BigInt(mid) : 0n;
+  const secondAvg = days - mid > 0 ? secondHalf / BigInt(days - mid) : 0n;
+
+  let trendDirection: "UP" | "FLAT" | "DOWN" = "FLAT";
+  if (firstAvg > 0n) {
+    const diffBps = Number(((secondAvg - firstAvg) * 10000n) / firstAvg);
+    if (diffBps > 500) trendDirection = "UP";
+    else if (diffBps < -500) trendDirection = "DOWN";
+  }
+
+  const dataSufficiency = days >= 14 ? "SUFFICIENT" : "LOW";
+  return {
+    dataSufficiency,
+    horizonDays: horizon,
+    historicalDaysUsed: days,
+    projectedTotalSalesPaise: avgDailySales * BigInt(horizon),
+    projectedDailyAvgSalesPaise: avgDailySales,
+    projectedDailyAvgBills: avgDailyBills,
+    trendDirection,
+    basisExplanation: `Simple moving average across ${days} historical operating day(s) (${sorted[0].date} to ${sorted[days - 1].date}).`,
+    disclaimer:
+      "Forecast is a statistical operational estimate based strictly on recorded historical sales — not a guaranteed future result.",
+  };
+}
+
+export function detectSupplierPriceAnomalies(
+  entries: Array<{
+    itemId: string;
+    itemName: string;
+    supplierName: string;
+    previousUnitCostPaise: bigint;
+    latestUnitCostPaise: bigint;
+  }>,
+  thresholdBps = 1000, // 10% spike
+) {
+  return entries
+    .filter((e) => e.previousUnitCostPaise > 0n)
+    .map((e) => {
+      const changeBps = Number(
+        ((e.latestUnitCostPaise - e.previousUnitCostPaise) * 10000n) /
+          e.previousUnitCostPaise,
+      );
+      return { ...e, changeBps };
+    })
+    .filter((e) => Math.abs(e.changeBps) >= thresholdBps)
+    .sort((a, b) => Math.abs(b.changeBps) - Math.abs(a.changeBps));
+}

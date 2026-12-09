@@ -2,8 +2,12 @@ import { Module } from "@nestjs/common";
 import { PrismaClient } from "@restaurant-os/database";
 import { AnalyticsController } from "./analytics/analytics.controller";
 import { AnalyticsService } from "./analytics/analytics.service";
+import { AiAssistantController } from "./ai-assistant/ai-assistant.controller";
+import { AiAssistantService } from "./ai-assistant/ai-assistant.service";
 import { AuthController } from "./auth/auth.controller";
 import { AuthService } from "./auth/auth.service";
+import { BiController } from "./bi/bi.controller";
+import { BiService } from "./bi/bi.service";
 import { CrmController } from "./crm/crm.controller";
 import { CrmService } from "./crm/crm.service";
 import { FinanceController } from "./finance/finance.controller";
@@ -77,6 +81,8 @@ import { SuperAdminService } from "./super-admin/super-admin.service";
     CrmController,
     StaffOpsController,
     MenuSchedulesController,
+    BiController,
+    AiAssistantController,
   ],
   providers: [
     {
@@ -112,6 +118,8 @@ import { SuperAdminService } from "./super-admin/super-admin.service";
     CrmService,
     StaffOpsService,
     MenuSchedulesService,
+    BiService,
+    AiAssistantService,
   ],
 })
 export class AppModule {}

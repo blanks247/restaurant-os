@@ -151,4 +151,12 @@ All procurement history endpoints (`GET /api/v1/purchase-orders`, `/grn`, `/supp
 - **Business Analytics (`/api/v1/analytics/*`):** Overview (period growth, daily series, Online vs. POS), Product & Category performance, 24h IST Hourly Sales, Cashier accountability, and Multi-Outlet Comparison.
 - **SaaS Super Admin (`/api/v1/admin/*`, `/api/v1/announcements/active`):** Isolated `SUPER_ADMIN` JWT authentication, Overview/MRR/Churn/Health, Tenant lifecycle & Subscriptions (without reading tenant business data), configurable Pricing Plans, System Announcements, and cursor-paginated append-only `platform_audit_logs`.
 - **CRM, Staff Ops & Menu Schedules (`/api/v1/crm/*`, `/api/v1/staff-ops/*`, `/api/v1/menu/*`):** Customer directory & RFM segmentation, Loyalty Program, idempotent earn/redeem/birthday/referral ledger, Feedback, strictly consent-filtered Campaigns, Attendance clock-in/out, Leave Requests & approvals, Shift Rosters, Tasks, Payroll CSV export, IST Menu Schedules, Bulk Menu CSV import/export, and outlet menu duplication.
+- **Business Intelligence, Forecasting & AI Restaurant Assistant (`/api/v1/bi/*`, `/api/v1/ai-assistant/*`):**
+  - `GET /api/v1/bi/health-score` — 0–100 Restaurant Health Score & recommendations (`INSUFFICIENT_DATA` if `< 3` bills).
+  - `GET /api/v1/bi/deep-insights` — Best-selling & slow-moving items, 7-day IST day-of-week sales, top wasted ingredients, supplier spend & price-spike anomalies.
+  - `GET /api/v1/bi/forecast?horizonDays=7|14|30` — Explainable moving-average sales forecast with `dataSufficiency` & non-guarantee disclaimer.
+  - `GET /api/v1/bi/executive-summary/pdf` — Server-side PDFKit Executive Business Summary (`application/pdf`).
+  - `GET /api/v1/ai-assistant/status` — Provider mode (`DETERMINISTIC_VERIFIED`, `LIVE_GEMINI`, or `LIVE_OPENAI`).
+  - `POST /api/v1/ai-assistant/ask` — Natural-language business Q&A in EN/HI/TE routed strictly through authorized server-side backend tools with tool citations and persisted conversation history.
+  - `GET /api/v1/ai-assistant/conversations` — Tenant/user-scoped AI conversation history.
 

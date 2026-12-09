@@ -113,6 +113,8 @@ model Tenant {
   staffShiftRosters    StaffShiftRoster[]
   staffTasks           StaffTask[]
   menuSchedules        MenuSchedule[]
+  aiConversations      AiConversation[]
+  aiMessages           AiMessage[]
 
   @@map("tenants")
 }
@@ -2308,4 +2310,45 @@ model MenuSchedule {
 
   @@index([tenantId, outletId, isActive])
   @@map("menu_schedules")
+}
+
+// ============================================================================
+// PHASE 10: AI RESTAURANT ASSISTANT & CONVERSATION AUDIT PERSISTENCE
+// ============================================================================
+
+model AiConversation {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  outletId  String?  @map("outlet_id") @db.Uuid
+  locale    String   @default("en-IN")
+  title     String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant   Tenant      @relation(fields: [tenantId], references: [id])
+  messages AiMessage[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, userId, updatedAt(sort: Desc)])
+  @@map("ai_conversations")
+}
+
+model AiMessage {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  role           String   // "USER" | "ASSISTANT"
+  content        String
+  locale         String   @default("en-IN")
+  providerMode   String   @default("DETERMINISTIC_VERIFIED") @map("provider_mode")
+  toolsInvoked   Json     @default("[]") @map("tools_invoked")
+  citations      Json     @default("{}")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant       Tenant         @relation(fields: [tenantId], references: [id])
+  conversation AiConversation @relation(fields: [tenantId, conversationId], references: [tenantId, id])
+
+  @@index([tenantId, conversationId, createdAt(sort: Asc)])
+  @@map("ai_messages")
 }

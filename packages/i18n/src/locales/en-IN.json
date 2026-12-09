@@ -336,5 +336,24 @@
     "addSchedule": "Create Menu Schedule",
     "exportCsv": "Export Menu CSV",
     "importCsv": "Bulk Import Menu CSV"
+  },
+  "bi": {
+    "navBi": "Intelligence",
+    "navAi": "AI Assistant",
+    "title": "Business Intelligence, Health Score & Forecasting",
+    "downloadPdf": "Download Executive PDF",
+    "healthScore": "Restaurant Health Score",
+    "forecastTitle": "Explainable Sales Forecast",
+    "bestSellers": "Best-Selling Products",
+    "slowMovers": "Slow-Moving Products",
+    "dayOfWeek": "Day-of-Week Performance (IST)",
+    "supplierAnomalies": "Supplier Price Anomalies & Wastage"
+  },
+  "ai": {
+    "title": "AI Restaurant Business Assistant",
+    "placeholder": "Ask about revenue, profit, slow items, wastage, reorder, or forecast...",
+    "askButton": "Ask Assistant",
+    "verifiedBadge": "Verified Server-Side DB Tools",
+    "recentConversations": "Recent Conversations"
   }
 }

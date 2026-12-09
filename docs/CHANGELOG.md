@@ -5,6 +5,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Added — Phase 10 (Business Analytics, Forecasting, Executive PDF & AI Restaurant Assistant)
+- Added 2 tenant-scoped Phase 10 tables (`20261209190000_phase10_ai_assistant`): `ai_conversations` and `ai_messages`, with `20261209190001_phase10_rls` enforcing `ENABLE` + `FORCE ROW LEVEL SECURITY` and least-privilege grants to `restaurantos_app`.
+- Added pure integer-paise BI, Forecasting & Anomaly math (`calculateRestaurantHealthScore`, `calculateSalesForecast`, `detectSupplierPriceAnomalies`) with unit tests to `@restaurant-os/utils`.
+- Implemented `BiService` & `BiController` (`/api/v1/bi/*`):
+  - `GET /api/v1/bi/health-score` (0–100 composite score, grade, component breakdown, recommendations, `INSUFFICIENT_DATA` guard when `< 3` bills).
+  - `GET /api/v1/bi/deep-insights` (best-selling & slow-moving products, 7-day IST day-of-week sales, top wasted ingredients, supplier spend, and supplier price-spike anomaly detection).
+  - `GET /api/v1/bi/forecast` (explainable 7/14/30-day moving-average sales forecast with `dataSufficiency`, historical basis & non-guarantee disclaimer).
+  - `GET /api/v1/bi/executive-summary/pdf` (real server-side PDFKit Executive Business Summary returning `application/pdf`).
+- Implemented `AiAssistantService` & `AiAssistantController` (`/api/v1/ai-assistant/*`):
+  - `GET /api/v1/ai-assistant/status` (`DETERMINISTIC_VERIFIED` default; optional `LIVE_GEMINI` / `LIVE_OPENAI` via `AI_PROVIDER` + `AI_API_KEY` env vars — zero hardcoded keys).
+  - `POST /api/v1/ai-assistant/ask` (RBAC `FINANCE_REPORTS_READ`, outlet-authorized, rate-limited, strictly server-side validated tool routing with zero unrestricted SQL, localized EN/HI/TE answers, exact date ranges & tool citations, persisted under `FORCE RLS`).
+  - `GET /api/v1/ai-assistant/conversations` (tenant & user scoped conversation history).
+- Added full `en-IN`, `hi-IN`, and `te-IN` localization parity (`bi.*`, `ai.*`) and responsive `/intelligence` & `/assistant` screens; verified with unit tests (17/17 `@restaurant-os/utils`), 43/43 live PostgreSQL 16 RLS tests (Phases 4–10), and live desktop + mobile browser verification (including Executive PDF HTTP 200 `application/pdf` and EN/HI/TE AI responses).
+
 ### Added — Phase 9 (CRM & Loyalty, Extended Staff Operations & Time-Based Menu Schedules / Bulk CSV)
 - Added 9 tenant-scoped Phase 9 tables (`20261209180000_phase9_crm_staff_menu`): `loyalty_programs`, `loyalty_transactions`, `customer_feedbacks`, `crm_campaigns`, `staff_attendances`, `staff_leave_requests`, `staff_shift_rosters`, `staff_tasks`, and `menu_schedules`, extending `customer_profiles` (LTV, loyalty balance, membership tier, referral code, marketing consent) and `users` (hourly/monthly compensation rates).
 - Added `20261209180001_phase9_rls_and_immutability` enforcing `ENABLE` + `FORCE ROW LEVEL SECURITY` on all 9 tables and installing `trg_prevent_loyalty_transactions_mutation` blocking both `UPDATE` and `DELETE` on the append-only `loyalty_transactions` ledger.

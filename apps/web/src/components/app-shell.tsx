@@ -18,6 +18,8 @@ const NAV_ITEMS = [
   { href: "/purchase-orders", key: "nav.purchases" },
   { href: "/finance", key: "finance.navFinance" },
   { href: "/analytics", key: "finance.navAnalytics" },
+  { href: "/intelligence", key: "bi.navBi" },
+  { href: "/assistant", key: "bi.navAi" },
   { href: "/crm", key: "crm.navCrm" },
   { href: "/staff-ops", key: "crm.navStaffOps" },
   { href: "/tables", key: "nav.tables" },

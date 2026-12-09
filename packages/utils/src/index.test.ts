@@ -10,8 +10,10 @@ import {
   calculateOnlineOrderProfitability,
   calculatePnlEstimate,
   calculateRecipeCost,
+  calculateRestaurantHealthScore,
   calculateRoundOffPaise,
   calculateSaasMrrAndChurn,
+  calculateSalesForecast,
   calculateShiftExpectedCashPaise,
   calculateSmartReorderMicro,
   calculateStaffPayrollPaise,
@@ -19,6 +21,7 @@ import {
   classifyMenuEngineering,
   computeStockLineValuePaise,
   computeWeightedAverageCost,
+  detectSupplierPriceAnomalies,
   formatCurrency,
   isMenuScheduleActiveNow,
   isValidOnlineOrderTransition,
@@ -388,5 +391,73 @@ describe("Financial & GST Calculation Engine", () => {
         now: new Date("2026-12-09T06:00:00.000Z"), // 11:30 IST
       }),
     ).toBe(false);
+  });
+
+  it("computes Restaurant Health Score, explainable Sales Forecast & Supplier Price Anomalies", () => {
+    // Insufficient data check
+    const insuff = calculateRestaurantHealthScore({
+      billCount: 1,
+      netSalesPaise: 10000n,
+      cogsPaise: 3000n,
+      operatingExpensesPaise: 2000n,
+      wastageCostPaise: 0n,
+      totalInventoryItems: 5,
+      lowStockItems: 0,
+      repeatRateBps: 0,
+    });
+    expect(insuff.status).toBe("INSUFFICIENT_DATA");
+
+    // Healthy restaurant
+    const healthy = calculateRestaurantHealthScore({
+      billCount: 50,
+      netSalesPaise: 1000000n, // ₹10,000
+      cogsPaise: 280000n, // 28% food cost
+      operatingExpensesPaise: 450000n, // 27% op margin
+      wastageCostPaise: 5000n, // 0.5% wastage
+      totalInventoryItems: 20,
+      lowStockItems: 1,
+      repeatRateBps: 3500, // 35% repeat
+    });
+    expect(healthy.status).toBe("COMPUTED");
+    expect(healthy.overallScore).toBeGreaterThanOrEqual(80);
+    expect(healthy.grade).toBe("A");
+
+    // Sales forecast with insufficient vs sufficient days
+    expect(calculateSalesForecast({ history: [], horizonDays: 7 }).dataSufficiency).toBe(
+      "INSUFFICIENT",
+    );
+    const fc = calculateSalesForecast({
+      history: [
+        { date: "2026-12-01", salesPaise: 100000n, billCount: 10 },
+        { date: "2026-12-02", salesPaise: 120000n, billCount: 12 },
+        { date: "2026-12-03", salesPaise: 140000n, billCount: 14 },
+        { date: "2026-12-04", salesPaise: 160000n, billCount: 16 },
+      ],
+      horizonDays: 7,
+    });
+    expect(fc.dataSufficiency).toBe("LOW");
+    expect(fc.projectedDailyAvgSalesPaise).toBe(130000n);
+    expect(fc.projectedTotalSalesPaise).toBe(910000n);
+    expect(fc.trendDirection).toBe("UP");
+
+    // Supplier price anomaly detection (>= 10% spike)
+    const anomalies = detectSupplierPriceAnomalies([
+      {
+        itemId: "i1",
+        itemName: "Arabica Beans",
+        supplierName: "Godavari Roasters",
+        previousUnitCostPaise: 100n,
+        latestUnitCostPaise: 125n, // +25%
+      },
+      {
+        itemId: "i2",
+        itemName: "Milk",
+        supplierName: "Dairy Co",
+        previousUnitCostPaise: 60n,
+        latestUnitCostPaise: 62n, // +3.3% (below 10%)
+      },
+    ]);
+    expect(anomalies.length).toBe(1);
+    expect(anomalies[0].changeBps).toBe(2500);
   });
 });
