@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Added — Phase 12 (Production Readiness: PWA Cold Offline Boot, Redis Horizontal Scaling, AWS `ap-south-1` IaC, DR Backup/Restore, Load Testing & CHAPTER Pilot Preparation)
+- Implemented PWA Cold Offline Boot in `apps/web` (`public/manifest.webmanifest`, `public/icon.svg`, versioned `public/sw.js` with `/pos` shell precaching, `/_next/static/*` cache-first, `/api/*` bypass, `SKIP_WAITING` update lifecycle, `PwaRegistrar` component, and automated contract test `pwa-sw.test.ts`).
+- Implemented Redis 7 horizontal scaling (`RedisService`, `RedisIoAdapter` using `@socket.io/redis-adapter` + `ioredis`, distributed rate limiting, enhanced `GET /api/v1/health/ready` probing live PostgreSQL + Redis without secret leakage, and multi-instance Socket.IO KDS Pub/Sub sync test `phase12-redis-scaling.rls.spec.ts`).
+- Hardened API HTTP security headers in `services/api/src/main.ts` (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `HSTS` in prod, `x-powered-by` disabled) and applied non-breaking `npm audit fix` resolving runtime `ws` vulnerability.
+- Added production multi-stage Dockerfiles (`infra/docker/{api,web,admin}.Dockerfile`), AWS `ap-south-1` Terraform IaC (`infra/aws/terraform/{main,variables}.tf`), production env template (`infra/env/.env.production.example`), non-destructive PostgreSQL 16 DR backup/restore script (`infra/scripts/dr-backup-restore-verify.ps1`, verified live: 437.98 KB backup in 0.76s, 6.22s restore, 89/89 tables 100% match), and concurrent POS load test (`phase12-load-and-security.rls.spec.ts`: 25 concurrent order→bill→pay txns, `p50=740ms`, `p95=756ms`, 0 duplicates).
+- Prepared CHAPTER (Gudivada, AP) 60-day pilot onboarding (`seed-chapter-pilot.ts`, `docs/DEPLOYMENT.md`, `docs/DISASTER_RECOVERY.md`, `docs/PILOT_RUNBOOK.md`, `docs/PILOT_METRICS.md`, `docs/TECHNICAL_DEBT.md`).
+
 ### Added — Phase 11 (Role-Based Flutter Mobile App, SQLite Offline Sync, FCM & ESC/POS Thermal Printer Bridge)
 - Added 2 tenant-scoped Phase 11 tables (`20261214144000_phase11_mobile_devices_and_print_jobs`): `mobile_device_tokens` and `print_jobs`, with `20261214144001_phase11_rls_and_immutability` enforcing `ENABLE` + `FORCE ROW LEVEL SECURITY` on both tables and a `BEFORE DELETE` immutability trigger protecting `print_jobs` audit history.
 - Implemented `MobileService` & `MobileController` (`/api/v1/mobile/*`) for FCM device token registration/refresh/preferences/logout-revocation (`SANDBOX_LOG` until `FCM_SERVICE_ACCOUNT_JSON` is configured) and idempotent ESC/POS print-job & reprint audit logging (requiring mandatory reprint reasons).

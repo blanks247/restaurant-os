@@ -44,6 +44,7 @@ import { ProcurementController } from "./procurement/procurement.controller";
 import { ProcurementService } from "./procurement/procurement.service";
 import { RecipesController } from "./recipes/recipes.controller";
 import { RecipesService } from "./recipes/recipes.service";
+import { RedisService } from "./redis/redis.service";
 import { StaffOpsController } from "./staff-ops/staff-ops.controller";
 import { StaffOpsService } from "./staff-ops/staff-ops.service";
 import { SyncController } from "./sync/sync.controller";
@@ -124,6 +125,7 @@ import { SuperAdminService } from "./super-admin/super-admin.service";
     BiService,
     AiAssistantService,
     MobileService,
+    RedisService,
   ],
 })
 export class AppModule {}

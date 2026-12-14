@@ -88,3 +88,7 @@ Permissions are granular and configurable per tenant. Below are the 7 system-see
   - Tokens are persisted in Android Keystore / iOS Keychain (`flutter_secure_storage`), never in plain SQLite or SharedPreferences; card details are never stored locally.
   - Mobile role tabs are strictly derived from server-issued RBAC permission codes (`pos.order.create`, `kds.view`, `inventory.read`, `finance.reports.read`), and every API call is re-validated server-side with `X-Outlet-Id` authorization.
   - Logout revokes both the backend refresh session and the registered FCM device token while preserving unsynced offline bills so paid transactions are never silently lost.
+- **Phase 12 Production Hardening & Infrastructure Security:**
+  - API responses enforce `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, `Strict-Transport-Security` (production), and disable `X-Powered-By`.
+  - `/api/v1/health/ready` reports live DB/Redis status & latency while never exposing connection strings, passwords, or secrets.
+  - AWS `ap-south-1` Terraform places RDS PostgreSQL 16 and ElastiCache Redis 7 strictly in private subnets (`publicly_accessible = false`, encryption at rest & in transit, AWS Secrets Manager for credentials, S3 `block_public_acls = true`).

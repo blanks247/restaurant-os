@@ -1,16 +1,21 @@
 import type { Metadata } from "next";
 import { LocaleProvider } from "@/components/locale-provider";
+import { PwaRegistrar } from "@/components/pwa-registrar";
 import "./globals.css";
 
 export const metadata: Metadata = {
   title: "RestaurantOS — Complete Restaurant Operating System",
   description: "Commercial multi-tenant offline-first Restaurant Management SaaS",
+  manifest: "/manifest.webmanifest",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
       <head>
+        <meta name="theme-color" content="#ea580c" />
+        <link rel="manifest" href="/manifest.webmanifest" />
+        <link rel="icon" href="/icon.svg" type="image/svg+xml" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link
           rel="preconnect"
@@ -23,7 +28,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         />
       </head>
       <body className="min-h-screen font-sans antialiased">
-        <LocaleProvider>{children}</LocaleProvider>
+        <LocaleProvider>
+          <PwaRegistrar />
+          {children}
+        </LocaleProvider>
       </body>
     </html>
   );
