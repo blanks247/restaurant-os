@@ -7,17 +7,25 @@ export const API_BASE =
 
 const TOKEN_STORAGE_KEY = "ros_access_token";
 const OUTLET_STORAGE_KEY = "ros_active_outlet_id";
+const CSRF_STORAGE_KEY = "ros_csrf_token";
 
 export function getSessionToken(): string | null {
   if (typeof window === "undefined") return null;
   return window.sessionStorage.getItem(TOKEN_STORAGE_KEY);
 }
 
-export function setSessionToken(token: string, outletId?: string): void {
+export function setSessionToken(
+  token: string,
+  outletId?: string,
+  csrfToken?: string,
+): void {
   if (typeof window === "undefined") return;
   window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
   if (outletId) {
     window.sessionStorage.setItem(OUTLET_STORAGE_KEY, outletId);
+  }
+  if (csrfToken) {
+    window.sessionStorage.setItem(CSRF_STORAGE_KEY, csrfToken);
   }
 }
 
@@ -45,6 +53,7 @@ export function clearSession(): void {
   if (typeof window === "undefined") return;
   window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
   window.sessionStorage.removeItem(OUTLET_STORAGE_KEY);
+  window.sessionStorage.removeItem(CSRF_STORAGE_KEY);
 }
 
 export function readCookie(name: string): string | undefined {
@@ -65,7 +74,11 @@ export async function apiRequest<T>(
   } = {},
 ): Promise<T> {
   const token = getSessionToken();
-  const csrf = readCookie("ros_csrf");
+  const csrf =
+    readCookie("ros_csrf") ??
+    (typeof window !== "undefined"
+      ? window.sessionStorage.getItem(CSRF_STORAGE_KEY) ?? undefined
+      : undefined);
   const outletId = options.outletId ?? getActiveOutletId();
 
   const res = await fetch(`${API_BASE}${path}`, {

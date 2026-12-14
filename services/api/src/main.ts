@@ -60,14 +60,17 @@ async function bootstrap() {
     .map((s) => s.trim())
     .filter(Boolean);
 
+  // Reject any accidental wildcard origin when credentials: true is enabled
+  const allowedOrigins = Array.from(
+    new Set([
+      process.env.WEB_APP_URL ?? "http://localhost:3000",
+      process.env.ADMIN_APP_URL ?? "http://localhost:3001",
+      ...extraOrigins,
+    ]),
+  ).filter((origin) => origin !== "*" && /^https?:\/\//i.test(origin));
+
   app.enableCors({
-    origin: Array.from(
-      new Set([
-        process.env.WEB_APP_URL ?? "http://localhost:3000",
-        process.env.ADMIN_APP_URL ?? "http://localhost:3001",
-        ...extraOrigins,
-      ]),
-    ),
+    origin: allowedOrigins,
     credentials: true,
     allowedHeaders: [
       "Content-Type",

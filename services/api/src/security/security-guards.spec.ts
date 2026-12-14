@@ -8,6 +8,7 @@ import {
   type AuthenticatedTenantUser,
   type PermissionCode,
 } from "@restaurant-os/types";
+import { CSRF_COOKIE_NAME, CSRF_HEADER_NAME, CsrfGuard, generateCsrfToken } from "./csrf.guard";
 import { hashSecret, verifySecret } from "./password.util";
 import {
   PermissionsGuard,
@@ -145,5 +146,54 @@ describe("Security: Password Hashing, Tenant Auth Guard & RBAC", () => {
         createMockContext(req),
       ),
     ).toThrow(ForbiddenException);
+  });
+
+  it("enforces strict Double-Submit CsrfGuard (rejects missing cookie, missing header, or mismatch)", () => {
+    const guard = new CsrfGuard();
+    const token = generateCsrfToken();
+
+    // Valid matching pair succeeds
+    const validCtx = {
+      switchToHttp: () => ({
+        getRequest: () => ({
+          cookies: { [CSRF_COOKIE_NAME]: token },
+          headers: { [CSRF_HEADER_NAME]: token },
+        }),
+      }),
+    } as unknown as ExecutionContext;
+    expect(guard.canActivate(validCtx)).toBe(true);
+
+    // Missing header rejected
+    const noHeaderCtx = {
+      switchToHttp: () => ({
+        getRequest: () => ({
+          cookies: { [CSRF_COOKIE_NAME]: token },
+          headers: {},
+        }),
+      }),
+    } as unknown as ExecutionContext;
+    expect(() => guard.canActivate(noHeaderCtx)).toThrow(ForbiddenException);
+
+    // Missing cookie rejected
+    const noCookieCtx = {
+      switchToHttp: () => ({
+        getRequest: () => ({
+          cookies: {},
+          headers: { [CSRF_HEADER_NAME]: token },
+        }),
+      }),
+    } as unknown as ExecutionContext;
+    expect(() => guard.canActivate(noCookieCtx)).toThrow(ForbiddenException);
+
+    // Mismatched token rejected
+    const mismatchCtx = {
+      switchToHttp: () => ({
+        getRequest: () => ({
+          cookies: { [CSRF_COOKIE_NAME]: token },
+          headers: { [CSRF_HEADER_NAME]: generateCsrfToken() },
+        }),
+      }),
+    } as unknown as ExecutionContext;
+    expect(() => guard.canActivate(mismatchCtx)).toThrow(ForbiddenException);
   });
 });

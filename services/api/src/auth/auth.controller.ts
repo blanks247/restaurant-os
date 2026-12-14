@@ -33,14 +33,31 @@ const REFRESH_COOKIE_NAME = "ros_refresh";
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
-  private setAuthCookies(res: Response, refreshToken: string): string {
+  private resolveCookiePolicy(): {
+    secure: boolean;
+    sameSite: "strict" | "lax" | "none";
+  } {
     const isProd = process.env.NODE_ENV === "production";
+    const configured = (process.env.COOKIE_SAME_SITE ?? "strict").toLowerCase();
+    const sameSite: "strict" | "lax" | "none" =
+      configured === "none"
+        ? "none"
+        : configured === "lax"
+          ? "lax"
+          : "strict";
+    // Browsers require Secure=true whenever SameSite=None
+    const secure = sameSite === "none" ? true : isProd;
+    return { secure, sameSite };
+  }
+
+  private setAuthCookies(res: Response, refreshToken: string): string {
+    const { secure, sameSite } = this.resolveCookiePolicy();
     const csrfToken = generateCsrfToken();
 
     res.cookie(REFRESH_COOKIE_NAME, refreshToken, {
       httpOnly: true,
-      secure: isProd,
-      sameSite: "strict",
+      secure,
+      sameSite,
       path: "/api/v1/auth",
       maxAge: 30 * 24 * 60 * 60 * 1000,
     });
@@ -48,8 +65,8 @@ export class AuthController {
     // Readable by frontend JS for Double-Submit CSRF header (`X-CSRF-Token`)
     res.cookie(CSRF_COOKIE_NAME, csrfToken, {
       httpOnly: false,
-      secure: isProd,
-      sameSite: "strict",
+      secure,
+      sameSite,
       path: "/",
       maxAge: 30 * 24 * 60 * 60 * 1000,
     });
@@ -58,8 +75,19 @@ export class AuthController {
   }
 
   private clearAuthCookies(res: Response): void {
-    res.clearCookie(REFRESH_COOKIE_NAME, { path: "/api/v1/auth" });
-    res.clearCookie(CSRF_COOKIE_NAME, { path: "/" });
+    const { secure, sameSite } = this.resolveCookiePolicy();
+    res.clearCookie(REFRESH_COOKIE_NAME, {
+      path: "/api/v1/auth",
+      httpOnly: true,
+      secure,
+      sameSite,
+    });
+    res.clearCookie(CSRF_COOKIE_NAME, {
+      path: "/",
+      httpOnly: false,
+      secure,
+      sameSite,
+    });
   }
 
   @Post("auth/register")
