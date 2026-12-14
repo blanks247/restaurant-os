@@ -24,6 +24,8 @@ import { MenuController } from "./menu/menu.controller";
 import { MenuSchedulesController } from "./menu/menu-schedules.controller";
 import { MenuSchedulesService } from "./menu/menu-schedules.service";
 import { MenuService } from "./menu/menu.service";
+import { MobileController } from "./mobile/mobile.controller";
+import { MobileService } from "./mobile/mobile.service";
 import { OnboardingController } from "./onboarding/onboarding.controller";
 import { OnboardingService } from "./onboarding/onboarding.service";
 import {
@@ -83,6 +85,7 @@ import { SuperAdminService } from "./super-admin/super-admin.service";
     MenuSchedulesController,
     BiController,
     AiAssistantController,
+    MobileController,
   ],
   providers: [
     {
@@ -120,6 +123,7 @@ import { SuperAdminService } from "./super-admin/super-admin.service";
     MenuSchedulesService,
     BiService,
     AiAssistantService,
+    MobileService,
   ],
 })
 export class AppModule {}

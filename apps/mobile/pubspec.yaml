@@ -1,0 +1,27 @@
+name: restaurant_os_mobile
+description: RestaurantOS — Role-based multilingual (EN/HI/TE) offline-first Flutter mobile app for Owner, POS Cashier, Kitchen (KDS), and Inventory staff with ESC/POS thermal printer bridge.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  http: ^1.2.2
+  flutter_secure_storage: ^9.2.2
+  sqflite: ^2.4.1
+  path: ^1.9.1
+  uuid: ^4.5.1
+  intl: ^0.20.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  sqflite_common_ffi: ^2.3.4+4
+
+flutter:
+  uses-material-design: true

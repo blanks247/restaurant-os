@@ -5,6 +5,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and Sema
 
 ## [Unreleased]
 
+### Added — Phase 11 (Role-Based Flutter Mobile App, SQLite Offline Sync, FCM & ESC/POS Thermal Printer Bridge)
+- Added 2 tenant-scoped Phase 11 tables (`20261214144000_phase11_mobile_devices_and_print_jobs`): `mobile_device_tokens` and `print_jobs`, with `20261214144001_phase11_rls_and_immutability` enforcing `ENABLE` + `FORCE ROW LEVEL SECURITY` on both tables and a `BEFORE DELETE` immutability trigger protecting `print_jobs` audit history.
+- Implemented `MobileService` & `MobileController` (`/api/v1/mobile/*`) for FCM device token registration/refresh/preferences/logout-revocation (`SANDBOX_LOG` until `FCM_SERVICE_ACCOUNT_JSON` is configured) and idempotent ESC/POS print-job & reprint audit logging (requiring mandatory reprint reasons).
+- Built the complete role-based Flutter mobile application (`apps/mobile` with Android & iOS project scaffolding, Android network/Bluetooth/USB-host manifest permissions, and iOS local-network/Bluetooth Info.plist descriptions):
+  - Centralized EN/HI/TE localization (`AppLocalizations`, 100% key parity, cart preserved across language switches).
+  - Hardware-backed secure session storage (`FlutterSecureStorage`) + centralized `RestaurantOsApiClient` with automatic 401 refresh-token rotation and `X-Outlet-Id` scoping.
+  - Real SQLite offline database (`OfflineDatabase`) & `MobileSyncEngine` integrating with `/api/v1/sync/push` & `/api/v1/sync/pull` (crash-safe cart recovery, UUIDv7 idempotency, conflict flagging, exponential backoff retry, logout preservation of unsynced bills).
+  - ESC/POS thermal printer engine (`EscPosEncoder` for 58mm/80mm GST receipts & KOTs, `LanTcpEscPosTransport` real TCP port 9100 socket, `PlatformChannelEscPosTransport` for Android/iOS Bluetooth & Android USB-OTG with explicit iOS USB rejection, and idempotent `PrintJobQueueService`).
+  - Role-based workflows strictly gated by server-issued RBAC permissions (`OwnerDashboardScreen`, `AiAssistantScreen`, `MobilePosScreen`, `KdsScreen`, `InventoryScreen`, `PrinterSettingsScreen`, `SettingsScreen`).
+- Added `flutter-mobile` CI job (`flutter analyze`, `flutter test`, `flutter build apk --debug`) and documentation (`docs/MOBILE_SETUP.md`, `docs/PRINTER_COMPATIBILITY.md`).
+- Verified with 13/13 Flutter tests (including real SQLite restart & real TCP 9100 simulated printer tests), `flutter analyze` (0 issues), 8/8 TypeScript workspace builds/typechecks, and 45/45 live PostgreSQL 16 `FORCE RLS` tests (Phases 4–11).
+
 ### Added — Phase 10 (Business Analytics, Forecasting, Executive PDF & AI Restaurant Assistant)
 - Added 2 tenant-scoped Phase 10 tables (`20261209190000_phase10_ai_assistant`): `ai_conversations` and `ai_messages`, with `20261209190001_phase10_rls` enforcing `ENABLE` + `FORCE ROW LEVEL SECURITY` and least-privilege grants to `restaurantos_app`.
 - Added pure integer-paise BI, Forecasting & Anomaly math (`calculateRestaurantHealthScore`, `calculateSalesForecast`, `detectSupplierPriceAnomalies`) with unit tests to `@restaurant-os/utils`.

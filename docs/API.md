@@ -159,4 +159,13 @@ All procurement history endpoints (`GET /api/v1/purchase-orders`, `/grn`, `/supp
   - `GET /api/v1/ai-assistant/status` — Provider mode (`DETERMINISTIC_VERIFIED`, `LIVE_GEMINI`, or `LIVE_OPENAI`).
   - `POST /api/v1/ai-assistant/ask` — Natural-language business Q&A in EN/HI/TE routed strictly through authorized server-side backend tools with tool citations and persisted conversation history.
   - `GET /api/v1/ai-assistant/conversations` — Tenant/user-scoped AI conversation history.
+- **Flutter Mobile Devices, Push & ESC/POS Print Audit (`/api/v1/mobile/*`):**
+  - `GET /api/v1/mobile/notifications/status` — FCM provider mode (`SANDBOX_LOG` or `LIVE_FCM`).
+  - `POST /api/v1/mobile/devices/register` — Register or refresh Android/iOS FCM token & topic preferences.
+  - `PATCH /api/v1/mobile/devices/:deviceId/preferences` — Update notification topics (`newOrders`, `kitchenUpdates`, `lowStockAlerts`, `businessAlerts`).
+  - `POST /api/v1/mobile/devices/revoke` — Revoke FCM device token on logout.
+  - `GET /api/v1/mobile/devices` — List active devices for the authenticated user.
+  - `POST /api/v1/mobile/print-jobs` — Idempotent ESC/POS print-job creation & reprint audit logging (mandatory reason for reprints).
+  - `PATCH /api/v1/mobile/print-jobs/:jobId/status` — Update print job status (`SENT` / `COMPLETED` / `FAILED`, attempt count & error message).
+  - `GET /api/v1/mobile/print-jobs` — Outlet-scoped print-job history.
 

@@ -83,3 +83,8 @@ Permissions are granular and configurable per tenant. Below are the 7 system-see
   - `ai_conversations` and `ai_messages` enforce `ENABLE` + `FORCE ROW LEVEL SECURITY` with composite `(tenant_id, id)` isolation.
   - All `/api/v1/bi/*` and `/api/v1/ai-assistant/*` routes require `FINANCE_REPORTS_READ` RBAC permission and server-side outlet authorization (`assertOutletAccess`).
   - Zero unrestricted SQL execution: the AI assistant strictly invokes validated server-side NestJS services (`AnalyticsService`, `FinanceService`, `BiService`, `ProcurementService`) within `withTenantContext()`, never trusts client/AI-supplied tenant IDs, applies per-user rate limiting, masks PII, and requires explicit environment variables (`AI_PROVIDER`, `AI_API_KEY`) for external LLM phrasing (zero hardcoded secrets).
+- **Phase 11 Flutter Mobile & ESC/POS Printer Security:**
+  - `mobile_device_tokens` and `print_jobs` enforce `ENABLE` + `FORCE ROW LEVEL SECURITY`; `print_jobs` additionally enforces a `BEFORE DELETE` trigger preventing hard deletion of print/reprint audit records.
+  - Tokens are persisted in Android Keystore / iOS Keychain (`flutter_secure_storage`), never in plain SQLite or SharedPreferences; card details are never stored locally.
+  - Mobile role tabs are strictly derived from server-issued RBAC permission codes (`pos.order.create`, `kds.view`, `inventory.read`, `finance.reports.read`), and every API call is re-validated server-side with `X-Outlet-Id` authorization.
+  - Logout revokes both the backend refresh session and the registered FCM device token while preserving unsynced offline bills so paid transactions are never silently lost.

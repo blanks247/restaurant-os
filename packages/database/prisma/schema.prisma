@@ -115,6 +115,8 @@ model Tenant {
   menuSchedules        MenuSchedule[]
   aiConversations      AiConversation[]
   aiMessages           AiMessage[]
+  mobileDeviceTokens   MobileDeviceToken[]
+  printJobs            PrintJob[]
 
   @@map("tenants")
 }
@@ -2351,4 +2353,57 @@ model AiMessage {
 
   @@index([tenantId, conversationId, createdAt(sort: Asc)])
   @@map("ai_messages")
+}
+
+// ============================================================================
+// PHASE 11: FLUTTER MOBILE DEVICE TOKENS & ESC/POS PRINT JOB AUDIT TRAIL
+// ============================================================================
+
+model MobileDeviceToken {
+  id            String    @id @default(uuid()) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  userId        String    @map("user_id") @db.Uuid
+  outletId      String?   @map("outlet_id") @db.Uuid
+  platform      String    // "ANDROID" | "IOS"
+  deviceName    String    @map("device_name")
+  fcmToken      String    @map("fcm_token")
+  enabledTopics Json      @default("{\"newOrders\":true,\"kitchenUpdates\":true,\"lowStockAlerts\":true,\"businessAlerts\":true}") @map("enabled_topics")
+  isActive      Boolean   @default(true) @map("is_active")
+  lastSeenAt    DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  revokedAt     DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, fcmToken])
+  @@index([tenantId, userId, isActive])
+  @@map("mobile_device_tokens")
+}
+
+model PrintJob {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  outletId       String    @map("outlet_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  printerName    String    @map("printer_name")
+  transport      String    // "LAN_TCP" | "BLUETOOTH" | "USB"
+  jobType        String    @map("job_type") // "RECEIPT" | "KOT" | "TEST"
+  paperWidthMm   Int       @default(80) @map("paper_width_mm")
+  referenceId    String?   @map("reference_id")
+  idempotencyKey String    @map("idempotency_key")
+  isReprint      Boolean   @default(false) @map("is_reprint")
+  reprintReason  String?   @map("reprint_reason")
+  status         String    @default("QUEUED") // "QUEUED" | "SENT" | "COMPLETED" | "FAILED"
+  attemptCount   Int       @default(1) @map("attempt_count")
+  errorMessage   String?   @map("error_message")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  completedAt    DateTime? @map("completed_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, outletId, createdAt(sort: Desc)])
+  @@map("print_jobs")
 }
