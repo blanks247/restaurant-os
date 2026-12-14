@@ -70,3 +70,25 @@ Permissions are granular and configurable per tenant. Below are the 7 system-see
 - IndexedDB is origin-scoped but **unencrypted at the browser profile level** if an attacker gains physical OS-level access to an unlocked POS terminal.
 - Mitigation for pilot & production terminals: use dedicated OS user accounts with screen lock, full-disk encryption (BitLocker / FileVault / Android FBE), and strict HTTPS + CSP headers to prevent XSS.
 
+
+---
+
+## Phase 7–9 Security Controls
+
+- **Public Storefront / QR / Webhook Routing:** Uses narrow `SECURITY DEFINER` PostgreSQL lookup functions (`resolve_storefront_tenant`, `resolve_table_qr_tenant`, `resolve_online_order_tracking_tenant`, `resolve_payment_gateway_order_tenant`) with fixed `search_path = pg_catalog, public` returning only routing IDs (zero PII), followed by full execution inside `withTenantContext()`.
+- **Isolated SaaS Super Admin Plane:** `SuperAdminAuthGuard` enforces `scope: "SUPER_ADMIN"` and `audience: "restaurantos-super-admin"` signed with an isolated secret (`SUPER_ADMIN_JWT_SECRET`), rejecting restaurant tenant JWTs. `platform_audit_logs` is protected by a PostgreSQL `BEFORE UPDATE OR DELETE` immutability trigger.
+- **Financial & Loyalty Ledger Immutability:** PostgreSQL `BEFORE DELETE` triggers protect `online_orders`, `payment_transactions`, `expenses`, and `subscription_payments`; `BEFORE UPDATE OR DELETE` triggers protect `loyalty_transactions` and `platform_audit_logs`.
+- **Consent Enforcement:** CRM campaigns strictly filter `marketing_consent = true` at the database query level.
+- **Phase 10 AI Assistant & BI Safety:**
+  - `ai_conversations` and `ai_messages` enforce `ENABLE` + `FORCE ROW LEVEL SECURITY` with composite `(tenant_id, id)` isolation.
+  - All `/api/v1/bi/*` and `/api/v1/ai-assistant/*` routes require `FINANCE_REPORTS_READ` RBAC permission and server-side outlet authorization (`assertOutletAccess`).
+  - Zero unrestricted SQL execution: the AI assistant strictly invokes validated server-side NestJS services (`AnalyticsService`, `FinanceService`, `BiService`, `ProcurementService`) within `withTenantContext()`, never trusts client/AI-supplied tenant IDs, applies per-user rate limiting, masks PII, and requires explicit environment variables (`AI_PROVIDER`, `AI_API_KEY`) for external LLM phrasing (zero hardcoded secrets).
+- **Phase 11 Flutter Mobile & ESC/POS Printer Security:**
+  - `mobile_device_tokens` and `print_jobs` enforce `ENABLE` + `FORCE ROW LEVEL SECURITY`; `print_jobs` additionally enforces a `BEFORE DELETE` trigger preventing hard deletion of print/reprint audit records.
+  - Tokens are persisted in Android Keystore / iOS Keychain (`flutter_secure_storage`), never in plain SQLite or SharedPreferences; card details are never stored locally.
+  - Mobile role tabs are strictly derived from server-issued RBAC permission codes (`pos.order.create`, `kds.view`, `inventory.read`, `finance.reports.read`), and every API call is re-validated server-side with `X-Outlet-Id` authorization.
+  - Logout revokes both the backend refresh session and the registered FCM device token while preserving unsynced offline bills so paid transactions are never silently lost.
+- **Phase 12 Production Hardening & Infrastructure Security:**
+  - API responses enforce `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, `Strict-Transport-Security` (production), and disable `X-Powered-By`.
+  - `/api/v1/health/ready` reports live DB/Redis status & latency while never exposing connection strings, passwords, or secrets.
+  - AWS `ap-south-1` Terraform places RDS PostgreSQL 16 and ElastiCache Redis 7 strictly in private subnets (`publicly_accessible = false`, encryption at rest & in transit, AWS Secrets Manager for credentials, S3 `block_public_acls = true`).

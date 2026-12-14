@@ -1,18 +1,29 @@
 import { describe, expect, it } from "vitest";
 import {
   applyWastageBufferMicro,
+  calculateCashFlowSummary,
   calculateCouponDiscountPaise,
   calculateDeliveryChargePaise,
   calculateGst,
+  calculateLoyaltyEarnPoints,
+  calculateLoyaltyRedeemPaise,
   calculateOnlineOrderProfitability,
+  calculatePnlEstimate,
   calculateRecipeCost,
+  calculateRestaurantHealthScore,
   calculateRoundOffPaise,
+  calculateSaasMrrAndChurn,
+  calculateSalesForecast,
   calculateShiftExpectedCashPaise,
   calculateSmartReorderMicro,
+  calculateStaffPayrollPaise,
+  classifyCustomerRfmSegment,
   classifyMenuEngineering,
   computeStockLineValuePaise,
   computeWeightedAverageCost,
+  detectSupplierPriceAnomalies,
   formatCurrency,
+  isMenuScheduleActiveNow,
   isValidOnlineOrderTransition,
   microUnitsToDisplay,
   parseBigIntStrict,
@@ -281,5 +292,172 @@ describe("Financial & GST Calculation Engine", () => {
     expect(prof.totalChannelCostsPaise).toBe(29000n);
     expect(prof.contributionMarginPaise).toBe(61000n); // ₹610
     expect(prof.contributionMarginBps).toBe(6778); // 67.78%
+  });
+
+  it("calculates P&L estimates (distinct from audited profit), cash flow, and SaaS MRR/churn", () => {
+    const pnl = calculatePnlEstimate({
+      grossSalesPaise: 500000n, // ₹5,000
+      discountsPaise: 25000n, // ₹250
+      refundsPaise: 15000n, // ₹150
+      taxesCollectedPaise: 23000n, // ₹230 GST
+      cogsPaise: 160000n, // ₹1,600
+      operatingExpensesPaise: 120000n, // ₹1,200
+    });
+    expect(pnl.netSalesPaise).toBe(460000n);
+    expect(pnl.grossProfitPaise).toBe(300000n);
+    expect(pnl.estimatedOperatingProfitPaise).toBe(180000n);
+    expect(pnl.isAuditedAccountingProfit).toBe(false);
+
+    const cf = calculateCashFlowSummary({
+      inflowsPaise: 483000n,
+      refundOutflowsPaise: 15000n,
+      supplierOutflowsPaise: 100000n,
+      expenseOutflowsPaise: 120000n,
+    });
+    expect(cf.totalOutflowsPaise).toBe(235000n);
+    expect(cf.netCashFlowPaise).toBe(248000n);
+
+    const saas = calculateSaasMrrAndChurn([
+      { status: "ACTIVE", billingCycle: "MONTHLY", monthlyPricePaise: 199900n, annualPricePaise: 1999000n },
+      { status: "ACTIVE", billingCycle: "ANNUAL", monthlyPricePaise: 399900n, annualPricePaise: 3999000n },
+      { status: "TRIALING", billingCycle: "MONTHLY", monthlyPricePaise: 99900n, annualPricePaise: 999000n },
+      { status: "CANCELLED", billingCycle: "MONTHLY", monthlyPricePaise: 49900n, annualPricePaise: 499000n },
+    ]);
+    expect(saas.activeSubscriptions).toBe(2);
+    expect(saas.trialingSubscriptions).toBe(1);
+    expect(saas.cancelledSubscriptions).toBe(1);
+    expect(saas.mrrPaise).toBe(199900n + 333250n); // ₹1999 + ₹3332.50
+    expect(saas.churnRateBps).toBe(3333); // 1 / 3 = 33.33%
+  });
+
+  it("calculates CRM RFM segmentation, loyalty earn/redeem, staff payroll & IST menu schedule windows", () => {
+    expect(
+      classifyCustomerRfmSegment({
+        daysSinceLastOrder: 5,
+        orderCount: 8,
+        totalSpendPaise: 350000n,
+      }),
+    ).toBe("CHAMPION");
+    expect(
+      classifyCustomerRfmSegment({
+        daysSinceLastOrder: 75,
+        orderCount: 2,
+        totalSpendPaise: 40000n,
+      }),
+    ).toBe("HIBERNATING");
+
+    expect(calculateLoyaltyEarnPoints({ netSpendPaise: 54000n, pointsPer100Rupees: 5 })).toBe(27);
+    expect(
+      calculateLoyaltyRedeemPaise({
+        pointsToRedeem: 60,
+        availablePoints: 100,
+        paisePerPoint: 100,
+        minRedeemPoints: 50,
+      }),
+    ).toEqual({ eligible: true, discountPaise: 6000n });
+    expect(
+      calculateLoyaltyRedeemPaise({
+        pointsToRedeem: 20,
+        availablePoints: 100,
+        paisePerPoint: 100,
+        minRedeemPoints: 50,
+      }).eligible,
+    ).toBe(false);
+
+    // Hourly payroll: 480 mins (8h) * ₹150/hr (15000 paise) = ₹1200 (120000 paise)
+    expect(
+      calculateStaffPayrollPaise({
+        workedMinutes: 480,
+        hourlyRatePaise: 15000n,
+        monthlySalaryPaise: 0n,
+        daysPresent: 1,
+      }),
+    ).toBe(120000n);
+
+    // Menu schedule IST window: 11:00 UTC = 16:30 IST (inside 16:00-19:00 Happy Hour)
+    expect(
+      isMenuScheduleActiveNow({
+        daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+        startTime: "16:00",
+        endTime: "19:00",
+        now: new Date("2026-12-09T11:00:00.000Z"),
+      }),
+    ).toBe(true);
+    expect(
+      isMenuScheduleActiveNow({
+        daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+        startTime: "16:00",
+        endTime: "19:00",
+        now: new Date("2026-12-09T06:00:00.000Z"), // 11:30 IST
+      }),
+    ).toBe(false);
+  });
+
+  it("computes Restaurant Health Score, explainable Sales Forecast & Supplier Price Anomalies", () => {
+    // Insufficient data check
+    const insuff = calculateRestaurantHealthScore({
+      billCount: 1,
+      netSalesPaise: 10000n,
+      cogsPaise: 3000n,
+      operatingExpensesPaise: 2000n,
+      wastageCostPaise: 0n,
+      totalInventoryItems: 5,
+      lowStockItems: 0,
+      repeatRateBps: 0,
+    });
+    expect(insuff.status).toBe("INSUFFICIENT_DATA");
+
+    // Healthy restaurant
+    const healthy = calculateRestaurantHealthScore({
+      billCount: 50,
+      netSalesPaise: 1000000n, // ₹10,000
+      cogsPaise: 280000n, // 28% food cost
+      operatingExpensesPaise: 450000n, // 27% op margin
+      wastageCostPaise: 5000n, // 0.5% wastage
+      totalInventoryItems: 20,
+      lowStockItems: 1,
+      repeatRateBps: 3500, // 35% repeat
+    });
+    expect(healthy.status).toBe("COMPUTED");
+    expect(healthy.overallScore).toBeGreaterThanOrEqual(80);
+    expect(healthy.grade).toBe("A");
+
+    // Sales forecast with insufficient vs sufficient days
+    expect(calculateSalesForecast({ history: [], horizonDays: 7 }).dataSufficiency).toBe(
+      "INSUFFICIENT",
+    );
+    const fc = calculateSalesForecast({
+      history: [
+        { date: "2026-12-01", salesPaise: 100000n, billCount: 10 },
+        { date: "2026-12-02", salesPaise: 120000n, billCount: 12 },
+        { date: "2026-12-03", salesPaise: 140000n, billCount: 14 },
+        { date: "2026-12-04", salesPaise: 160000n, billCount: 16 },
+      ],
+      horizonDays: 7,
+    });
+    expect(fc.dataSufficiency).toBe("LOW");
+    expect(fc.projectedDailyAvgSalesPaise).toBe(130000n);
+    expect(fc.projectedTotalSalesPaise).toBe(910000n);
+    expect(fc.trendDirection).toBe("UP");
+
+    // Supplier price anomaly detection (>= 10% spike)
+    const anomalies = detectSupplierPriceAnomalies([
+      {
+        itemId: "i1",
+        itemName: "Arabica Beans",
+        supplierName: "Godavari Roasters",
+        previousUnitCostPaise: 100n,
+        latestUnitCostPaise: 125n, // +25%
+      },
+      {
+        itemId: "i2",
+        itemName: "Milk",
+        supplierName: "Dairy Co",
+        previousUnitCostPaise: 60n,
+        latestUnitCostPaise: 62n, // +3.3% (below 10%)
+      },
+    ]);
+    expect(anomalies.length).toBe(1);
+    expect(anomalies[0].changeBps).toBe(2500);
   });
 });

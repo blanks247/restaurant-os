@@ -655,3 +655,507 @@ export function calculateOnlineOrderProfitability(
     contributionMarginBps,
   };
 }
+
+// ============================================================================
+// PHASE 8: FINANCE P&L ESTIMATE, CASH FLOW & SAAS MRR / CHURN MATH (BIGINT PAISE)
+// ============================================================================
+
+export interface PnlEstimateInput {
+  grossSalesPaise: bigint;
+  discountsPaise: bigint;
+  refundsPaise: bigint;
+  taxesCollectedPaise: bigint;
+  cogsPaise: bigint;
+  operatingExpensesPaise: bigint;
+}
+
+export interface PnlEstimateResult {
+  grossSalesPaise: bigint;
+  discountsPaise: bigint;
+  refundsPaise: bigint;
+  netSalesPaise: bigint;
+  taxesCollectedPaise: bigint;
+  cogsPaise: bigint;
+  grossProfitPaise: bigint;
+  grossMarginBps: number;
+  operatingExpensesPaise: bigint;
+  /** Estimated Operating Profit = Gross Profit - Operating Expenses. Explicitly NOT audited actual accounting profit. */
+  estimatedOperatingProfitPaise: bigint;
+  operatingMarginBps: number;
+  isAuditedAccountingProfit: false;
+}
+
+export function calculatePnlEstimate(input: PnlEstimateInput): PnlEstimateResult {
+  const netSalesPaise =
+    input.grossSalesPaise - input.discountsPaise - input.refundsPaise;
+  const grossProfitPaise = netSalesPaise - input.cogsPaise;
+  const estimatedOperatingProfitPaise =
+    grossProfitPaise - input.operatingExpensesPaise;
+
+  const grossMarginBps =
+    netSalesPaise > 0n
+      ? Number((grossProfitPaise * 10000n + netSalesPaise / 2n) / netSalesPaise)
+      : 0;
+  const operatingMarginBps =
+    netSalesPaise > 0n
+      ? Number(
+          (estimatedOperatingProfitPaise * 10000n + netSalesPaise / 2n) /
+            netSalesPaise,
+        )
+      : 0;
+
+  return {
+    grossSalesPaise: input.grossSalesPaise,
+    discountsPaise: input.discountsPaise,
+    refundsPaise: input.refundsPaise,
+    netSalesPaise,
+    taxesCollectedPaise: input.taxesCollectedPaise,
+    cogsPaise: input.cogsPaise,
+    grossProfitPaise,
+    grossMarginBps,
+    operatingExpensesPaise: input.operatingExpensesPaise,
+    estimatedOperatingProfitPaise,
+    operatingMarginBps,
+    isAuditedAccountingProfit: false,
+  };
+}
+
+export interface CashFlowSummaryResult {
+  totalInflowsPaise: bigint;
+  totalOutflowsPaise: bigint;
+  netCashFlowPaise: bigint;
+}
+
+export function calculateCashFlowSummary(params: {
+  inflowsPaise: bigint;
+  refundOutflowsPaise: bigint;
+  supplierOutflowsPaise: bigint;
+  expenseOutflowsPaise: bigint;
+}): CashFlowSummaryResult {
+  const totalOutflowsPaise =
+    params.refundOutflowsPaise +
+    params.supplierOutflowsPaise +
+    params.expenseOutflowsPaise;
+  return {
+    totalInflowsPaise: params.inflowsPaise,
+    totalOutflowsPaise,
+    netCashFlowPaise: params.inflowsPaise - totalOutflowsPaise,
+  };
+}
+
+export interface SaasSubscriptionMetricInput {
+  status: "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELLED";
+  billingCycle: string;
+  monthlyPricePaise: bigint;
+  annualPricePaise: bigint;
+}
+
+export interface SaasMrrChurnResult {
+  activeSubscriptions: number;
+  trialingSubscriptions: number;
+  cancelledSubscriptions: number;
+  mrrPaise: bigint;
+  arrPaise: bigint;
+  /** Churn rate in basis points (100 bps = 1.00%) = cancelled / (active + past_due + cancelled) */
+  churnRateBps: number;
+}
+
+export function calculateSaasMrrAndChurn(
+  subscriptions: SaasSubscriptionMetricInput[],
+): SaasMrrChurnResult {
+  let activeSubscriptions = 0;
+  let trialingSubscriptions = 0;
+  let pastDueSubscriptions = 0;
+  let cancelledSubscriptions = 0;
+  let mrrPaise = 0n;
+
+  for (const sub of subscriptions) {
+    if (sub.status === "ACTIVE") {
+      activeSubscriptions += 1;
+      if (sub.billingCycle === "ANNUAL" && sub.annualPricePaise > 0n) {
+        mrrPaise += (sub.annualPricePaise + 6n) / 12n;
+      } else {
+        mrrPaise += sub.monthlyPricePaise;
+      }
+    } else if (sub.status === "TRIALING") {
+      trialingSubscriptions += 1;
+    } else if (sub.status === "PAST_DUE") {
+      pastDueSubscriptions += 1;
+    } else if (sub.status === "CANCELLED") {
+      cancelledSubscriptions += 1;
+    }
+  }
+
+  const paidPool = activeSubscriptions + pastDueSubscriptions + cancelledSubscriptions;
+  const churnRateBps =
+    paidPool > 0
+      ? Math.round((cancelledSubscriptions * 10000) / paidPool)
+      : 0;
+
+  return {
+    activeSubscriptions,
+    trialingSubscriptions,
+    cancelledSubscriptions,
+    mrrPaise,
+    arrPaise: mrrPaise * 12n,
+    churnRateBps,
+  };
+}
+
+// ============================================================================
+// PHASE 9: CRM RFM SEGMENTATION, LOYALTY POINTS, STAFF PAYROLL & MENU SCHEDULES
+// ============================================================================
+
+export type CustomerRfmSegment =
+  | "CHAMPION"
+  | "LOYAL"
+  | "NEW"
+  | "AT_RISK"
+  | "HIBERNATING";
+
+export function classifyCustomerRfmSegment(params: {
+  daysSinceLastOrder: number | null;
+  orderCount: number;
+  totalSpendPaise: bigint;
+}): CustomerRfmSegment {
+  if (params.orderCount <= 1 && (params.daysSinceLastOrder === null || params.daysSinceLastOrder <= 30)) {
+    return "NEW";
+  }
+  const recency = params.daysSinceLastOrder ?? 999;
+  if (recency <= 14 && params.orderCount >= 5 && params.totalSpendPaise >= 200000n) {
+    return "CHAMPION";
+  }
+  if (recency <= 30 && params.orderCount >= 3) {
+    return "LOYAL";
+  }
+  if (recency > 60) {
+    return "HIBERNATING";
+  }
+  return "AT_RISK";
+}
+
+export function calculateLoyaltyEarnPoints(params: {
+  netSpendPaise: bigint;
+  pointsPer100Rupees: number;
+}): number {
+  if (params.netSpendPaise <= 0n || params.pointsPer100Rupees <= 0) return 0;
+  // 100 rupees = 10000 paise
+  return Number((params.netSpendPaise * BigInt(params.pointsPer100Rupees)) / 10000n);
+}
+
+export function calculateLoyaltyRedeemPaise(params: {
+  pointsToRedeem: number;
+  availablePoints: number;
+  paisePerPoint: number;
+  minRedeemPoints: number;
+  maxDiscountPaise?: bigint;
+}): { eligible: boolean; discountPaise: bigint; reason?: string } {
+  if (params.pointsToRedeem < params.minRedeemPoints) {
+    return {
+      eligible: false,
+      discountPaise: 0n,
+      reason: `Minimum ${params.minRedeemPoints} points required to redeem.`,
+    };
+  }
+  if (params.pointsToRedeem > params.availablePoints) {
+    return {
+      eligible: false,
+      discountPaise: 0n,
+      reason: "Insufficient loyalty points balance.",
+    };
+  }
+  let discount = BigInt(params.pointsToRedeem) * BigInt(params.paisePerPoint);
+  if (params.maxDiscountPaise !== undefined && discount > params.maxDiscountPaise) {
+    discount = params.maxDiscountPaise;
+  }
+  return { eligible: true, discountPaise: discount };
+}
+
+export function calculateStaffPayrollPaise(params: {
+  workedMinutes: number;
+  hourlyRatePaise: bigint;
+  monthlySalaryPaise: bigint;
+  daysPresent: number;
+  workingDaysInMonth?: number;
+}): bigint {
+  if (params.hourlyRatePaise > 0n) {
+    return (BigInt(Math.max(0, params.workedMinutes)) * params.hourlyRatePaise) / 60n;
+  }
+  if (params.monthlySalaryPaise > 0n) {
+    const baseDays = BigInt(Math.max(1, params.workingDaysInMonth ?? 26));
+    const present = BigInt(Math.max(0, params.daysPresent));
+    return (params.monthlySalaryPaise * present) / baseDays;
+  }
+  return 0n;
+}
+
+export function isMenuScheduleActiveNow(params: {
+  daysOfWeek: number[];
+  startTime: string; // "HH:MM"
+  endTime: string; // "HH:MM"
+  validFrom?: Date | null;
+  validTo?: Date | null;
+  now?: Date;
+}): boolean {
+  const now = params.now ?? new Date();
+  if (params.validFrom && now < params.validFrom) return false;
+  if (params.validTo && now > params.validTo) return false;
+
+  // Convert UTC to IST (+05:30)
+  const ist = new Date(now.getTime() + 330 * 60 * 1000);
+  const dow = ist.getUTCDay();
+  if (params.daysOfWeek.length > 0 && !params.daysOfWeek.includes(dow)) {
+    return false;
+  }
+  const curMins = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+  const [sh, sm] = params.startTime.split(":").map(Number);
+  const [eh, em] = params.endTime.split(":").map(Number);
+  const startMins = (sh || 0) * 60 + (sm || 0);
+  const endMins = (eh || 0) * 60 + (em || 0);
+  return curMins >= startMins && curMins <= endMins;
+}
+
+// ============================================================================
+// PHASE 10: RESTAURANT HEALTH SCORE, EXPLAINABLE FORECASTING & ANOMALIES
+// ============================================================================
+
+export interface RestaurantHealthInput {
+  billCount: number;
+  netSalesPaise: bigint;
+  cogsPaise: bigint;
+  operatingExpensesPaise: bigint;
+  wastageCostPaise: bigint;
+  totalInventoryItems: number;
+  lowStockItems: number;
+  repeatRateBps: number;
+}
+
+export interface RestaurantHealthResult {
+  status: "COMPUTED" | "INSUFFICIENT_DATA";
+  overallScore: number; // 0..100
+  grade: "A" | "B" | "C" | "D" | "N/A";
+  components: {
+    foodCostScore: number;
+    operatingMarginScore: number;
+    wastageControlScore: number;
+    inventoryHealthScore: number;
+    customerRetentionScore: number;
+  };
+  recommendations: string[];
+}
+
+export function calculateRestaurantHealthScore(
+  input: RestaurantHealthInput,
+): RestaurantHealthResult {
+  if (input.billCount < 3 || input.netSalesPaise <= 0n) {
+    return {
+      status: "INSUFFICIENT_DATA",
+      overallScore: 0,
+      grade: "N/A",
+      components: {
+        foodCostScore: 0,
+        operatingMarginScore: 0,
+        wastageControlScore: 0,
+        inventoryHealthScore: 0,
+        customerRetentionScore: 0,
+      },
+      recommendations: [
+        "Record at least 3 finalized bills to compute a reliable Restaurant Health Score.",
+      ],
+    };
+  }
+
+  const foodCostPct = Number((input.cogsPaise * 10000n) / input.netSalesPaise) / 100;
+  const opProfit = input.netSalesPaise - input.cogsPaise - input.operatingExpensesPaise;
+  const opMarginPct = Number((opProfit * 10000n) / input.netSalesPaise) / 100;
+  const wastagePct = Number((input.wastageCostPaise * 10000n) / input.netSalesPaise) / 100;
+
+  // 1. Food cost target <= 32% -> 100, >= 55% -> 20
+  const foodCostScore = Math.max(
+    10,
+    Math.min(100, Math.round(100 - Math.max(0, foodCostPct - 32) * 3.5)),
+  );
+  // 2. Operating margin >= 20% -> 100, <= 0% -> 20
+  const operatingMarginScore = Math.max(
+    10,
+    Math.min(100, Math.round(20 + Math.max(0, Math.min(25, opMarginPct)) * 3.2)),
+  );
+  // 3. Wastage <= 1% -> 100, >= 8% -> 15
+  const wastageControlScore = Math.max(
+    15,
+    Math.min(100, Math.round(100 - Math.max(0, wastagePct - 1) * 12)),
+  );
+  // 4. Inventory health: ratio of non-low-stock items
+  const inventoryHealthScore =
+    input.totalInventoryItems > 0
+      ? Math.max(
+          20,
+          Math.round(
+            ((input.totalInventoryItems - input.lowStockItems) /
+              input.totalInventoryItems) *
+              100,
+          ),
+        )
+      : 80;
+  // 5. Repeat rate: 40%+ -> 100
+  const repeatPct = input.repeatRateBps / 100;
+  const customerRetentionScore = Math.max(
+    20,
+    Math.min(100, Math.round(20 + Math.min(40, repeatPct) * 2)),
+  );
+
+  const overallScore = Math.round(
+    foodCostScore * 0.25 +
+      operatingMarginScore * 0.25 +
+      wastageControlScore * 0.2 +
+      inventoryHealthScore * 0.15 +
+      customerRetentionScore * 0.15,
+  );
+
+  const grade =
+    overallScore >= 80 ? "A" : overallScore >= 65 ? "B" : overallScore >= 50 ? "C" : "D";
+
+  const recommendations: string[] = [];
+  if (foodCostPct > 35) {
+    recommendations.push(
+      `Food cost is ${foodCostPct.toFixed(1)}% (above 35% target); review high-cost recipes and supplier prices.`,
+    );
+  }
+  if (wastagePct > 2) {
+    recommendations.push(
+      `Wastage is ${wastagePct.toFixed(1)}% of net sales; audit FEFO expiry batches and prep portions.`,
+    );
+  }
+  if (input.lowStockItems > 0) {
+    recommendations.push(
+      `${input.lowStockItems} inventory item(s) are below minimum par level; review Smart Reorder suggestions.`,
+    );
+  }
+  if (opMarginPct < 10) {
+    recommendations.push(
+      `Estimated operating margin is ${opMarginPct.toFixed(1)}%; review operating expenses and discount leakage.`,
+    );
+  }
+  if (recommendations.length === 0) {
+    recommendations.push("Core operational metrics are within healthy target thresholds.");
+  }
+
+  return {
+    status: "COMPUTED",
+    overallScore,
+    grade,
+    components: {
+      foodCostScore,
+      operatingMarginScore,
+      wastageControlScore,
+      inventoryHealthScore,
+      customerRetentionScore,
+    },
+    recommendations,
+  };
+}
+
+export interface DailySalesPoint {
+  date: string; // YYYY-MM-DD
+  salesPaise: bigint;
+  billCount: number;
+}
+
+export interface SalesForecastResult {
+  dataSufficiency: "INSUFFICIENT" | "LOW" | "SUFFICIENT";
+  horizonDays: number;
+  historicalDaysUsed: number;
+  projectedTotalSalesPaise: bigint;
+  projectedDailyAvgSalesPaise: bigint;
+  projectedDailyAvgBills: number;
+  trendDirection: "UP" | "FLAT" | "DOWN";
+  basisExplanation: string;
+  disclaimer: string;
+}
+
+export function calculateSalesForecast(params: {
+  history: DailySalesPoint[];
+  horizonDays: number;
+}): SalesForecastResult {
+  const days = params.history.length;
+  const horizon = Math.max(1, Math.min(90, params.horizonDays));
+
+  if (days < 3) {
+    return {
+      dataSufficiency: "INSUFFICIENT",
+      horizonDays: horizon,
+      historicalDaysUsed: days,
+      projectedTotalSalesPaise: 0n,
+      projectedDailyAvgSalesPaise: 0n,
+      projectedDailyAvgBills: 0,
+      trendDirection: "FLAT",
+      basisExplanation: `Only ${days} active sales day(s) recorded; at least 3 days of historical data are required for a baseline forecast.`,
+      disclaimer:
+        "Operational estimate only — insufficient historical sales data to project reliably.",
+    };
+  }
+
+  const sorted = [...params.history].sort((a, b) => a.date.localeCompare(b.date));
+  let totalSales = 0n;
+  let totalBills = 0;
+  for (const p of sorted) {
+    totalSales += p.salesPaise;
+    totalBills += p.billCount;
+  }
+
+  const avgDailySales = totalSales / BigInt(days);
+  const avgDailyBills = Math.round((totalBills / days) * 10) / 10;
+
+  // Compare second half vs first half to detect trend direction
+  const mid = Math.floor(days / 2);
+  let firstHalf = 0n;
+  let secondHalf = 0n;
+  for (let i = 0; i < mid; i++) firstHalf += sorted[i].salesPaise;
+  for (let i = mid; i < days; i++) secondHalf += sorted[i].salesPaise;
+  const firstAvg = mid > 0 ? firstHalf / BigInt(mid) : 0n;
+  const secondAvg = days - mid > 0 ? secondHalf / BigInt(days - mid) : 0n;
+
+  let trendDirection: "UP" | "FLAT" | "DOWN" = "FLAT";
+  if (firstAvg > 0n) {
+    const diffBps = Number(((secondAvg - firstAvg) * 10000n) / firstAvg);
+    if (diffBps > 500) trendDirection = "UP";
+    else if (diffBps < -500) trendDirection = "DOWN";
+  }
+
+  const dataSufficiency = days >= 14 ? "SUFFICIENT" : "LOW";
+  return {
+    dataSufficiency,
+    horizonDays: horizon,
+    historicalDaysUsed: days,
+    projectedTotalSalesPaise: avgDailySales * BigInt(horizon),
+    projectedDailyAvgSalesPaise: avgDailySales,
+    projectedDailyAvgBills: avgDailyBills,
+    trendDirection,
+    basisExplanation: `Simple moving average across ${days} historical operating day(s) (${sorted[0].date} to ${sorted[days - 1].date}).`,
+    disclaimer:
+      "Forecast is a statistical operational estimate based strictly on recorded historical sales — not a guaranteed future result.",
+  };
+}
+
+export function detectSupplierPriceAnomalies(
+  entries: Array<{
+    itemId: string;
+    itemName: string;
+    supplierName: string;
+    previousUnitCostPaise: bigint;
+    latestUnitCostPaise: bigint;
+  }>,
+  thresholdBps = 1000, // 10% spike
+) {
+  return entries
+    .filter((e) => e.previousUnitCostPaise > 0n)
+    .map((e) => {
+      const changeBps = Number(
+        ((e.latestUnitCostPaise - e.previousUnitCostPaise) * 10000n) /
+          e.previousUnitCostPaise,
+      );
+      return { ...e, changeBps };
+    })
+    .filter((e) => Math.abs(e.changeBps) >= thresholdBps)
+    .sort((a, b) => Math.abs(b.changeBps) - Math.abs(a.changeBps));
+}

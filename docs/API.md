@@ -141,3 +141,31 @@ All procurement history endpoints (`GET /api/v1/purchase-orders`, `/grn`, `/supp
 - **Request Query Params:** `cursor` (opaque ID or `<isoTimestamp>|<uuid>` for unified supplier ledger), `limit` (`1..100`), plus resource filters (`status`, `supplierId`, `method`, `movementType`, `entryType`).
 - **Response Metadata:** `pagination: { limit: number, hasMore: boolean, nextCursor: string | null }`.
 - **Tenant & Outlet Isolation:** Cursors are validated within `withTenantContext()` under PostgreSQL `FORCE ROW LEVEL SECURITY` and outlet scope; supplying a cursor belonging to another tenant or outlet returns an empty page (`[]`, `hasMore: false`).
+
+---
+
+## Phase 7–9 API Surface Summary
+
+- **Online Ordering & QR (`/api/v1/public/*`, `/api/v1/online-orders/*`, `/api/v1/integrations/*`):** Public storefront discovery, guest/customer auth, server-priced checkout, Razorpay HMAC-SHA256 verification & deduplicated webhooks, live order tracking, no-login QR table ordering & revocation, delivery zones, Swiggy/Zomato/ONDC adapters, WhatsApp localized logs, and Online Profitability (Contribution Margin != Net Profit).
+- **Finance & Expenses (`/api/v1/finance/*`):** Idempotent expenses, soft-void with reason, cursor-paginated listing, real-data P&L Estimate (`isAuditedAccountingProfit: false`), Cash Flow, GST Summary, and Accounting CSV export (`text/csv`).
+- **Business Analytics (`/api/v1/analytics/*`):** Overview (period growth, daily series, Online vs. POS), Product & Category performance, 24h IST Hourly Sales, Cashier accountability, and Multi-Outlet Comparison.
+- **SaaS Super Admin (`/api/v1/admin/*`, `/api/v1/announcements/active`):** Isolated `SUPER_ADMIN` JWT authentication, Overview/MRR/Churn/Health, Tenant lifecycle & Subscriptions (without reading tenant business data), configurable Pricing Plans, System Announcements, and cursor-paginated append-only `platform_audit_logs`.
+- **CRM, Staff Ops & Menu Schedules (`/api/v1/crm/*`, `/api/v1/staff-ops/*`, `/api/v1/menu/*`):** Customer directory & RFM segmentation, Loyalty Program, idempotent earn/redeem/birthday/referral ledger, Feedback, strictly consent-filtered Campaigns, Attendance clock-in/out, Leave Requests & approvals, Shift Rosters, Tasks, Payroll CSV export, IST Menu Schedules, Bulk Menu CSV import/export, and outlet menu duplication.
+- **Business Intelligence, Forecasting & AI Restaurant Assistant (`/api/v1/bi/*`, `/api/v1/ai-assistant/*`):**
+  - `GET /api/v1/bi/health-score` — 0–100 Restaurant Health Score & recommendations (`INSUFFICIENT_DATA` if `< 3` bills).
+  - `GET /api/v1/bi/deep-insights` — Best-selling & slow-moving items, 7-day IST day-of-week sales, top wasted ingredients, supplier spend & price-spike anomalies.
+  - `GET /api/v1/bi/forecast?horizonDays=7|14|30` — Explainable moving-average sales forecast with `dataSufficiency` & non-guarantee disclaimer.
+  - `GET /api/v1/bi/executive-summary/pdf` — Server-side PDFKit Executive Business Summary (`application/pdf`).
+  - `GET /api/v1/ai-assistant/status` — Provider mode (`DETERMINISTIC_VERIFIED`, `LIVE_GEMINI`, or `LIVE_OPENAI`).
+  - `POST /api/v1/ai-assistant/ask` — Natural-language business Q&A in EN/HI/TE routed strictly through authorized server-side backend tools with tool citations and persisted conversation history.
+  - `GET /api/v1/ai-assistant/conversations` — Tenant/user-scoped AI conversation history.
+- **Flutter Mobile Devices, Push & ESC/POS Print Audit (`/api/v1/mobile/*`):**
+  - `GET /api/v1/mobile/notifications/status` — FCM provider mode (`SANDBOX_LOG` or `LIVE_FCM`).
+  - `POST /api/v1/mobile/devices/register` — Register or refresh Android/iOS FCM token & topic preferences.
+  - `PATCH /api/v1/mobile/devices/:deviceId/preferences` — Update notification topics (`newOrders`, `kitchenUpdates`, `lowStockAlerts`, `businessAlerts`).
+  - `POST /api/v1/mobile/devices/revoke` — Revoke FCM device token on logout.
+  - `GET /api/v1/mobile/devices` — List active devices for the authenticated user.
+  - `POST /api/v1/mobile/print-jobs` — Idempotent ESC/POS print-job creation & reprint audit logging (mandatory reason for reprints).
+  - `PATCH /api/v1/mobile/print-jobs/:jobId/status` — Update print job status (`SENT` / `COMPLETED` / `FAILED`, attempt count & error message).
+  - `GET /api/v1/mobile/print-jobs` — Outlet-scoped print-job history.
+

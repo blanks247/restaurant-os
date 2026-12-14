@@ -1,0 +1,20 @@
+{
+  "name": "RestaurantOS — Complete Restaurant Operating System",
+  "short_name": "RestaurantOS",
+  "description": "Offline-first multilingual POS, KDS, Inventory, Procurement, Online Ordering & Business Intelligence SaaS.",
+  "start_url": "/pos",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f8fafc",
+  "theme_color": "#ea580c",
+  "lang": "en-IN",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
