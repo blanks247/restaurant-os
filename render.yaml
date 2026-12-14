@@ -1,0 +1,43 @@
+# Render Blueprint — RestaurantOS Free-Tier API Deployment ($0/month)
+# Uses ONLY 1 free web service (750 hrs/month = full 24/7 allowance).
+# Frontends (apps/web & apps/admin) deploy on Vercel Hobby Free ($0/month).
+# Database deploys on Neon Free PostgreSQL 16 ($0/month, no 30-day expiry).
+# Redis deploys on Upstash Free Redis TLS ($0/month).
+
+services:
+  - type: web
+    name: restaurantos-api-staging
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./infra/docker/api.Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/v1/health/live
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "4000"
+      - key: COOKIE_SAME_SITE
+        value: none
+      - key: DATABASE_URL
+        sync: false # Set in Render Dashboard -> Neon pooled URL for restaurantos_app (NOBYPASSRLS)
+      - key: DATABASE_ADMIN_URL
+        sync: false # Set in Render Dashboard -> Neon direct URL (for manual migrations only)
+      - key: REDIS_URL
+        sync: false # Set in Render Dashboard -> Upstash TLS rediss:// URL
+      - key: WEB_APP_URL
+        sync: false # Set to https://<your-web>.vercel.app
+      - key: ADMIN_APP_URL
+        sync: false # Set to https://<your-admin>.vercel.app
+      - key: CORS_ORIGIN
+        sync: false # Comma-separated allowed Vercel origins
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: SUPER_ADMIN_JWT_SECRET
+        generateValue: true
+      - key: AI_PROVIDER
+        value: DETERMINISTIC_VERIFIED
