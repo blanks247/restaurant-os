@@ -1,7 +1,7 @@
-# RestaurantOS — Free-Tier Cloud Hosting Architecture (\$0/Month)
+# RestaurantOS — Commercial-Terms-Compliant Free-Tier Cloud Architecture (\$0/Month)
 
-**Target Monthly Cost:** **\$0.00 / month** (strictly no credit card / no automatic paid upgrades).  
-**Purpose:** Online staging & functional testing of RestaurantOS (Phases 1–12) before AWS `ap-south-1` commercial deployment.
+**Target Monthly Cost:** **\$0.00 / month** (zero credit card required; no automatic paid upgrades).  
+**Purpose:** Online staging & functional QA of RestaurantOS (Phases 1–12) under commercial-permitted free terms before AWS `ap-south-1` commercial launch.
 
 ---
 
@@ -12,13 +12,10 @@ flowchart TB
     User["Desktop / Mobile Browser\n(EN / HI / TE + PWA Offline Shell)"]
     Flutter["Flutter Mobile App\n(Android / iOS + SQLite Offline)"]
 
-    subgraph Vercel["Vercel Hobby Free ($0/mo)"]
-        Web["apps/web\nNext.js 15 App Router + SSR\n(/pos, /kds, /order/[slug], /qr/[qrToken])"]
-        Admin["apps/admin\nNext.js 15 Super Admin Console"]
-    end
-
-    subgraph Render["Render Free Web Service ($0/mo · 750 hrs/mo)"]
-        Api["services/api\nNestJS REST API + Socket.IO WebSockets\n(infra/docker/api.Dockerfile)"]
+    subgraph Render["Render Free Web Services ($0/mo · Commercial Testing Permitted · 750 hrs/mo Shared Pool)"]
+        Web["restaurantos-web-staging\nNext.js 15 SSR + App Router\n(infra/docker/web.Dockerfile)"]
+        Admin["restaurantos-admin-staging\nNext.js 15 Super Admin Console\n(infra/docker/admin.Dockerfile)"]
+        Api["restaurantos-api-staging\nNestJS REST API + Socket.IO\n(infra/docker/api.Dockerfile)"]
     end
 
     subgraph Data["Managed Free Data Tier ($0/mo)"]
@@ -28,7 +25,7 @@ flowchart TB
 
     User -->|HTTPS| Web
     User -->|HTTPS| Admin
-    Web -->|HTTPS REST + WSS + SameSite=None Secure Cookies| Api
+    Web -->|HTTPS REST + WSS + SameSite=None Secure Cookies + Double-Submit CSRF| Api
     Admin -->|HTTPS REST| Api
     Flutter -->|HTTPS REST + Bearer JWT| Api
     Api -->|TLS Pooled Connection (restaurantos_app)| Neon
@@ -37,22 +34,21 @@ flowchart TB
 
 ---
 
-## Provider Selection & Architectural Rationale
+## Provider Evaluation Matrix (Verified Against Official Docs & Terms)
 
-1. **PostgreSQL 16 → Neon Free (\$0/mo):**
-   - Permanent free tier (**no 30-day database expiry**, unlike Render Free PostgreSQL which expires after 30 days).
-   - Full PostgreSQL 16 compatibility supporting all 19 Prisma migrations, custom triggers, `ENABLE` + `FORCE ROW LEVEL SECURITY`, and non-superuser `restaurantos_app` (`NOBYPASSRLS`) role isolation.
-   - Provides both a **direct connection URL** (for `prisma migrate deploy` & `init-roles.sql`) and a **PgBouncer pooled URL** (for runtime API traffic).
-2. **Redis 7 → Upstash Redis Free (\$0/mo):**
-   - Supports TLS (`rediss://`) and standard Redis TCP Pub/Sub (`PUBLISH`/`SUBSCRIBE`) required by `@socket.io/redis-adapter` + `ioredis`, plus distributed sliding-window rate limiting.
-   - 250 MB storage, 500,000 commands/month, 10 GB bandwidth — zero credit card required.
-3. **NestJS API + Socket.IO → Render Free Web Service (\$0/mo):**
-   - Runs directly from our production multi-stage `infra/docker/api.Dockerfile` via `render.yaml` Blueprint.
-   - Dedicating Render exclusively to the single API container preserves the entire **750 free hours/month** pool (covering 100% of a 31-day month).
-   - Supports WebSockets (active WS traffic keeps the instance warm; spins down after 15 minutes of complete inactivity).
-4. **Next.js 15 Frontends (`apps/web` & `apps/admin`) → Vercel Hobby Free (\$0/mo):**
-   - `apps/web` uses Next.js 15 App Router with dynamic server-rendered routes (`/order/[slug]` and `/qr/[qrToken]`), so it **cannot** be exported as a static-only HTML bundle.
-   - Vercel Hobby natively runs Next.js 15 SSR + static routes + custom PWA headers (`/sw.js`, `/manifest.webmanifest`) with zero adapter hacks and 100 GB/month free bandwidth.
-5. **Cross-Origin Security Preservation (`*.vercel.app` ↔ `*.onrender.com`):**
-   - `COOKIE_SAME_SITE=none` (automatically forcing `Secure=true` over HTTPS) in `services/api/src/auth/auth.controller.ts` enables HTTP-only refresh-token rotation across origins.
-   - `apps/web/src/lib/api.ts` preserves Double-Submit CSRF (`X-CSRF-Token`) across origins while keeping `CsrfGuard`, `TenantAuthGuard`, `PermissionsGuard`, and PostgreSQL `FORCE RLS` 100% enforced.
+| Provider | Commercial Use Allowed on Free Tier? | Next.js 15 SSR Support | Free-Tier Constraints | Decision |
+| :--- | :--- | :--- | :--- | :--- |
+| **Vercel Hobby** | **NO** (strictly personal / non-commercial projects) | Native | Violates RestaurantOS commercial SaaS terms | **REJECTED** |
+| **Cloudflare Workers Free (`@opennextjs/cloudflare`)** | **YES** | Requires OpenNext adapter | **10 ms CPU time limit per invocation** & 128 MB isolate RAM — Next.js 15 SSR pages frequently hit CPU limit errors on Free (viable only on \$5/mo Paid) | **REJECTED for Free Tier** |
+| **Render Free Web Services** (`web`, `admin`, `api`) | **YES** (commercial demos, previews & early-stage testing permitted; not for live production) | **100% Native** (unmodified Node 22 Docker containers; zero disabled Next.js features) | 750 free instance hrs/mo shared across workspace; 15-min idle spin-down (~50–60s cold start); 512 MB RAM | **SELECTED** |
+| **Neon Free (PostgreSQL 16)** | **YES** | Full PG16 + `FORCE RLS` + `NOBYPASSRLS` | 1 GB storage, 100 CU-hrs/mo, 5 GB egress, **no 30-day expiry** (unlike Render Free PG) | **SELECTED** |
+| **Upstash Free (Redis TLS)** | **YES** | TCP `rediss://` Pub/Sub + Rate Limit | 250 MB storage, 500,000 cmds/mo, 10 GB BW | **SELECTED** |
+
+---
+
+## Cross-Origin Authentication & CSRF Security Architecture
+Because `restaurantos-web-staging.onrender.com` and `restaurantos-api-staging.onrender.com` are distinct origins (and `onrender.com` is on the Public Suffix List, making them cross-site), authentication is hardened as follows without weakening any security control:
+1. **`SameSite=None; Secure; HttpOnly` Refresh Cookies:** Controlled strictly via `COOKIE_SAME_SITE=none` in `services/api/src/auth/auth.controller.ts`, which **automatically forces `Secure=true`** (HTTPS only). Local dev defaults to `sameSite: "strict"`.
+2. **Strict Exact-Origin CORS:** `services/api/src/main.ts` enforces an explicit origin allowlist (`WEB_APP_URL`, `ADMIN_APP_URL`, `CORS_ORIGIN`) with `credentials: true` and **programmatically strips any wildcard `*`** or non-HTTP(S) origin.
+3. **Full Double-Submit CSRF Enforcement (`CsrfGuard` Untouched):** `CsrfGuard` continues enforcing constant-time `timingSafeEqual(req.cookies['ros_csrf'], req.headers['x-csrf-token'])` on `/api/v1/auth/refresh` and `/api/v1/auth/logout`. On login/register, the API sets the `ros_csrf` cookie AND returns `csrfToken` in the JSON body; `apps/web` stores it in `sessionStorage` and sends it in `X-CSRF-Token`, satisfying strict Double-Submit verification across origins.
+4. **Logout & Session Expiration:** `clearAuthCookies()` sends matching `sameSite` and `secure` attributes so browsers reliably delete cookies on logout, while backend refresh-token family revocation invalidates sessions server-side.

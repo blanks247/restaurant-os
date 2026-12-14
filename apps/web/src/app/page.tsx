@@ -68,6 +68,7 @@ export default function HomePage() {
         setSessionToken(
           json.data.accessToken,
           json.data.user.allowedOutletIds?.[0],
+          json.data.csrfToken,
         );
         router.push("/onboarding");
       }

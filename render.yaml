@@ -1,8 +1,9 @@
-# Render Blueprint — RestaurantOS Free-Tier API Deployment ($0/month)
-# Uses ONLY 1 free web service (750 hrs/month = full 24/7 allowance).
-# Frontends (apps/web & apps/admin) deploy on Vercel Hobby Free ($0/month).
-# Database deploys on Neon Free PostgreSQL 16 ($0/month, no 30-day expiry).
-# Redis deploys on Upstash Free Redis TLS ($0/month).
+# Render Blueprint — RestaurantOS Commercial-Terms-Compliant Free-Tier Stack ($0/month)
+# - Commercial testing/demos permitted under Render Free Terms of Service (no Vercel Hobby restriction).
+# - Runs unmodified Next.js 15 SSR (apps/web, apps/admin) & NestJS + Socket.IO (services/api) Docker containers.
+# - Shared Render Free pool: 750 hrs/month across all 3 services (services sleep after 15 min idle).
+# - Database: Neon Free PostgreSQL 16 ($0/month, no 30-day expiry).
+# - Redis: Upstash Free Redis TLS ($0/month).
 
 services:
   - type: web
@@ -22,17 +23,17 @@ services:
       - key: COOKIE_SAME_SITE
         value: none
       - key: DATABASE_URL
-        sync: false # Set in Render Dashboard -> Neon pooled URL for restaurantos_app (NOBYPASSRLS)
+        sync: false # Neon pooled URL for restaurantos_app (NOBYPASSRLS)
       - key: DATABASE_ADMIN_URL
-        sync: false # Set in Render Dashboard -> Neon direct URL (for manual migrations only)
+        sync: false # Neon direct URL (migrations only)
       - key: REDIS_URL
-        sync: false # Set in Render Dashboard -> Upstash TLS rediss:// URL
+        sync: false # Upstash TLS rediss:// URL
       - key: WEB_APP_URL
-        sync: false # Set to https://<your-web>.vercel.app
+        sync: false # Exact origin: https://restaurantos-web-staging.onrender.com
       - key: ADMIN_APP_URL
-        sync: false # Set to https://<your-admin>.vercel.app
+        sync: false # Exact origin: https://restaurantos-admin-staging.onrender.com
       - key: CORS_ORIGIN
-        sync: false # Comma-separated allowed Vercel origins
+        sync: false # Exact comma-separated origins (wildcard * rejected by API)
       - key: JWT_ACCESS_SECRET
         generateValue: true
       - key: JWT_REFRESH_SECRET
@@ -41,3 +42,37 @@ services:
         generateValue: true
       - key: AI_PROVIDER
         value: DETERMINISTIC_VERIFIED
+
+  - type: web
+    name: restaurantos-web-staging
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./infra/docker/web.Dockerfile
+    dockerContext: .
+    healthCheckPath: /
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "3000"
+      - key: NEXT_PUBLIC_API_URL
+        sync: false # Set to https://restaurantos-api-staging.onrender.com
+
+  - type: web
+    name: restaurantos-admin-staging
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./infra/docker/admin.Dockerfile
+    dockerContext: .
+    healthCheckPath: /
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "3001"
+      - key: NEXT_PUBLIC_API_URL
+        sync: false # Set to https://restaurantos-api-staging.onrender.com

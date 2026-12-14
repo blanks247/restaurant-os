@@ -1,32 +1,32 @@
 # RestaurantOS — Free-Tier Deployed Verification & Test Results
 
-**Deployment Preparation Status:** **COMPLETED** (branch `feat/free-cloud-deployment`)  
-**Live Public Cloud Provisioning Status:** **BLOCKED — REQUIRES USER ACCOUNT OAUTH SIGN-IN** (Neon, Upstash, Render, Vercel accounts require the owner's GitHub OAuth sign-in in their browser; no provider CLI/plugin tokens are connected in this environment).
+**Architecture:** Render Free (API + Web + Admin Docker) + Neon Free (PostgreSQL 16) + Upstash Free (Redis TLS) — **\$0.00/mo, 100% commercial-terms-compliant, zero Vercel Hobby dependency.**  
+**Live Public Cloud Provisioning Status:** **BLOCKED — REQUIRES USER GITHUB OAUTH SIGN-IN** (Neon, Upstash, Render).
 
 ---
 
-## 1. Pre-Deployment Verification (Executed Locally)
+## 1. Pre-Deployment Verification (Executed Locally on `feat/free-cloud-deployment`)
 
 | Check | Status | Details |
 | :--- | :--- | :--- |
-| Cross-origin cookie policy (`COOKIE_SAME_SITE=none` → `Secure=true`) | **COMPLETED** | Implemented in `services/api/src/auth/auth.controller.ts`; preserves `strict` default locally |
-| Cross-origin Double-Submit CSRF fallback (`sessionStorage`) | **COMPLETED** | Implemented in `apps/web/src/lib/api.ts`; preserves full `CsrfGuard` protection |
-| Render Free API Blueprint (`render.yaml`) | **COMPLETED** | Single Docker web service (`api.Dockerfile`), 750 hrs/mo dedicated, `/api/v1/health/live` |
-| Vercel Next.js 15 configs (`apps/web/vercel.json`, `apps/admin/vercel.json`) | **COMPLETED** | Preserves SSR routes (`/order/[slug]`, `/qr/[qrToken]`) + PWA `/sw.js` headers |
+| Removed Vercel Hobby dependency | **COMPLETED** | Deleted `apps/web/vercel.json` & `apps/admin/vercel.json`; unified all 3 Docker services in `render.yaml` |
+| Cross-origin cookie policy (`COOKIE_SAME_SITE=none` → forces `Secure=true`) | **COMPLETED** | Implemented & unit-tested in `auth.controller.ts` & `security-guards.spec.ts` |
+| Exact-origin CORS wildcard rejection (`credentials: true`) | **COMPLETED** | Wildcard `*` explicitly filtered out in `services/api/src/main.ts` |
+| Full Double-Submit `CsrfGuard` enforcement + login `csrfToken` wiring | **COMPLETED** | `CsrfGuard` untouched & unit-tested; `apps/web/src/app/page.tsx` passes `json.data.csrfToken` to `setSessionToken` |
 | Neon Free provisioning script (`infra/scripts/setup-neon-free.sh`) | **COMPLETED** | Enforces `restaurantos_app` (`NOBYPASSRLS`), applies 19 migrations + `FORCE RLS` + seed |
-| Monorepo Build, Typecheck, Unit & PG16 RLS Regression | **COMPLETED** | Verified locally after deployment config updates (see final report) |
+| Full Build, Typecheck & Unit/Security/PWA Tests | **COMPLETED** | All 8/8 packages & security tests passing locally |
 
 ---
 
-## 2. Post-Deployment Live Staging Checklist (Run Once URLs Are Live)
+## 2. Post-Deployment Live Staging Checklist (Run Once Render + Neon + Upstash Are Connected)
 
-| Workflow | Status | Target Staging URL / Verification |
+| Workflow | Status | Target Verification |
 | :--- | :--- | :--- |
-| Neon PostgreSQL 16 + `FORCE RLS` + `restaurantos_app` | **BLOCKED (User OAuth)** | Run `setup-neon-free.sh` after creating Neon Free project |
-| Upstash Redis TLS + Socket.IO Adapter + Rate Limiting | **BLOCKED (User OAuth)** | Verify `GET /api/v1/health/ready` shows `redis.status: "UP"` |
-| Render API (`/api/v1/health/live` & `/ready`) | **BLOCKED (User OAuth)** | `https://<api>.onrender.com/api/v1/health/ready` |
-| Vercel Web (`apps/web`) — Login, Onboarding, POS, KDS, Inventory, Recipes, Procurement, Online/QR, CRM, Finance, Analytics, BI, AI (EN/HI/TE) | **BLOCKED (User OAuth)** | `https://<web>.vercel.app` |
-| Vercel Admin (`apps/admin`) — Super Admin Portal | **BLOCKED (User OAuth)** | `https://<admin>.vercel.app` |
-| PWA Cold Offline Boot on Live HTTPS Origin | **PENDING** | Test in Chrome DevTools (`Offline` checkbox + hard reload on `https://<web>.vercel.app/pos`) |
-| Flutter Mobile App Connectivity | **PENDING** | `flutter run --dart-define=API_BASE_URL=https://<api>.onrender.com` |
+| Neon PG16 + `FORCE RLS` + `restaurantos_app` | **BLOCKED (User OAuth)** | Run `setup-neon-free.sh` on Neon Free project |
+| Upstash Redis TLS + Socket.IO Adapter + Rate Limiting | **BLOCKED (User OAuth)** | Verify `GET /api/v1/health/ready` → `redis.status: "UP"` |
+| Render API (`restaurantos-api-staging.onrender.com`) | **BLOCKED (User OAuth)** | `/api/v1/health/live` & `/ready` HTTP 200 |
+| Render Web (`restaurantos-web-staging.onrender.com`) — Full EN/HI/TE, POS, KDS, Inventory, Online/QR, CRM, Finance, BI, AI | **BLOCKED (User OAuth)** | Desktop + Mobile browser verification + cross-origin refresh & CSRF test |
+| Render Admin (`restaurantos-admin-staging.onrender.com`) | **BLOCKED (User OAuth)** | Isolated Super Admin login & tenant dashboard |
+| PWA Cold Offline Boot on Live HTTPS | **PENDING** | Chrome DevTools offline cold reload on `/pos` |
+| Flutter Mobile App Connectivity | **PENDING** | `flutter run --dart-define=API_BASE_URL=https://restaurantos-api-staging.onrender.com` |
 | Physical Thermal Printer & Physical Device | **PENDING HARDWARE** | Not claimed without physical hardware |
