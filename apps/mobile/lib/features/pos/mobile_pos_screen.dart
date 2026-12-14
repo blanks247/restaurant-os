@@ -75,6 +75,7 @@ class _MobilePosScreenState extends State<MobilePosScreen> {
           orderType: state.orderType,
           items: itemsPayload,
           paymentMethod: _paymentMethod,
+          amountRupees: state.estimatedSubtotalPaise / 100.0,
         );
         await state.clearCart();
         await state.refreshOutboxCount();
@@ -130,6 +131,7 @@ class _MobilePosScreenState extends State<MobilePosScreen> {
         orderType: state.orderType,
         items: itemsPayload,
         paymentMethod: _paymentMethod,
+        amountRupees: state.estimatedSubtotalPaise / 100.0,
       );
       state.setOnlineStatus(false);
       await state.clearCart();

@@ -32,3 +32,4 @@ apps/mobile/.flutter-plugins*
 Thumbs.db
 .idea/
 .vscode/
+.neon

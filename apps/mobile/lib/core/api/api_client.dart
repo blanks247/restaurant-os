@@ -250,14 +250,23 @@ class RestaurantOsApiClient {
     }
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
+      // Unwrap standard RestaurantOS `{ data: { ... } }` envelope while keeping
+      // non-enveloped responses (e.g. `/health/ready`, list responses) intact.
+      if (decoded.length == 1 && decoded['data'] is Map<String, dynamic>) {
+        return decoded['data'] as Map<String, dynamic>;
+      }
       return decoded;
     }
 
-    final msg = decoded['message']?.toString() ??
+    final errorObj = decoded['error'];
+    final msg = (errorObj is Map ? errorObj['message']?.toString() : null) ??
+        decoded['message']?.toString() ??
         'Request failed (${response.statusCode})';
+    final code = (errorObj is Map ? errorObj['code']?.toString() : null) ??
+        decoded['code']?.toString();
     throw ApiException(
       statusCode: response.statusCode,
-      code: decoded['code']?.toString(),
+      code: code,
       message: msg,
     );
   }

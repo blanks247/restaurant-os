@@ -134,4 +134,30 @@ describe("Live PostgreSQL 16: Phase 12 Concurrent Load & Production Readiness", 
     );
     expect(p95).toBeLessThan(10000);
   });
+
+  it("3. Enforces least-privilege grants for restaurantos_app on _prisma_migrations, permissions & role_permissions", async () => {
+    // Runtime role must have zero access to _prisma_migrations
+    await expect(
+      appPrisma.$queryRawUnsafe(`SELECT count(*) FROM public."_prisma_migrations"`),
+    ).rejects.toThrow(/permission denied/i);
+
+    // Runtime role can SELECT permissions & role_permissions
+    const perms = await appPrisma.$queryRawUnsafe<Array<{ count: bigint }>>(
+      `SELECT count(*) FROM public."permissions"`,
+    );
+    expect(Number(perms[0].count)).toBeGreaterThan(0);
+
+    // Runtime role must be blocked from mutating global RBAC metadata
+    await expect(
+      appPrisma.$executeRawUnsafe(
+        `INSERT INTO public."permissions" (id, code, description) VALUES (gen_random_uuid(), 'hack.perm', 'blocked')`,
+      ),
+    ).rejects.toThrow(/permission denied/i);
+
+    await expect(
+      appPrisma.$executeRawUnsafe(
+        `DELETE FROM public."role_permissions" WHERE false`,
+      ),
+    ).rejects.toThrow(/permission denied/i);
+  });
 });
