@@ -115,17 +115,23 @@ void main() {
           throw const SocketException('No internet');
         }
         final body = jsonDecode(req.body) as Map<String, dynamic>;
-        final txs = (body['transactions'] as List).cast<Map<String, dynamic>>();
+        expect(body['outletId'], 'outlet-1');
+        expect((body['terminalCode'] as String).length, greaterThanOrEqualTo(2));
+        final events = (body['events'] as List).cast<Map<String, dynamic>>();
+        expect(events.first['eventType'], 'OFFLINE_BILL_COMPLETED');
         return http.Response(
           jsonEncode({
-            'results': [
-              {'idempotencyKey': txs[0]['idempotencyKey'], 'status': 'SYNCED'},
-              {
-                'idempotencyKey': txs[1]['idempotencyKey'],
-                'status': 'CONFLICT_FLAGGED',
-                'reason': 'Price mismatch',
-              },
-            ],
+            'data': {
+              'terminalCode': body['terminalCode'],
+              'results': [
+                {'idempotencyKey': events[0]['idempotencyKey'], 'status': 'APPLIED'},
+                {
+                  'idempotencyKey': events[1]['idempotencyKey'],
+                  'status': 'CONFLICT_FLAGGED',
+                  'error': 'Price mismatch',
+                },
+              ],
+            },
           }),
           200,
         );
@@ -154,15 +160,19 @@ void main() {
         orderType: 'TAKEAWAY',
         items: const [{'productId': 'p-1', 'quantity': 1}],
         paymentMethod: 'CASH',
+        amountRupees: 120.0,
       );
       final b2 = await engine.queueOfflineBill(
         outletId: 'outlet-1',
         orderType: 'TAKEAWAY',
         items: const [{'productId': 'p-2', 'quantity': 1}],
         paymentMethod: 'UPI',
+        amountRupees: 150.0,
       );
-      expect(b2.payload['payment']['offlineRecorded'], isTrue);
-      expect(b1.payload['payment']['offlineRecorded'], isFalse);
+      final p1Pay = ((b1.payload['payload'] as Map)['payments'] as List).first as Map;
+      final p2Pay = ((b2.payload['payload'] as Map)['payments'] as List).first as Map;
+      expect(p1Pay['verificationStatus'], 'MANUAL_CONFIRMED');
+      expect(p2Pay['verificationStatus'], 'OFFLINE_RECORDED');
 
       // 1. Network offline -> marked FAILED with backoff
       final failRes = await engine.pushPending();
