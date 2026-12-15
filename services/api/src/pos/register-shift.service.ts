@@ -252,24 +252,86 @@ export class RegisterShiftService {
 
   async listShifts(user: AuthenticatedTenantUser, outletId: string) {
     this.assertOutletAccess(user, outletId);
-    const shifts = await withTenantContext(this.prisma, user.tenantId, (tx) =>
-      tx.registerShift.findMany({
+    return withTenantContext(this.prisma, user.tenantId, async (tx) => {
+      const shifts = await tx.registerShift.findMany({
         where: { outletId },
-        include: { cashMovements: { orderBy: { createdAt: "asc" } } },
+        include: {
+          cashMovements: { orderBy: { createdAt: "asc" } },
+        },
         orderBy: { openedAt: "desc" },
-        take: 30,
-      }),
-    );
+        take: 40,
+      });
 
-    return shifts.map((s) => ({
-      ...s,
-      openingFloatRupees: paiseToRupees(s.openingFloatPaise),
-      expectedCashRupees:
-        s.expectedCashPaise !== null ? paiseToRupees(s.expectedCashPaise) : null,
-      actualCashRupees:
-        s.actualCashPaise !== null ? paiseToRupees(s.actualCashPaise) : null,
-      varianceRupees:
-        s.variancePaise !== null ? paiseToRupees(s.variancePaise) : null,
-    }));
+      const cashierIds = Array.from(new Set(shifts.map((s) => s.cashierUserId)));
+      const cashiers = cashierIds.length
+        ? await tx.user.findMany({
+            where: { id: { in: cashierIds } },
+            select: { id: true, fullName: true },
+          })
+        : [];
+      const cashierNameById = new Map(cashiers.map((c) => [c.id, c.fullName]));
+
+      const enriched = await Promise.all(
+        shifts.map(async (s) => {
+          const cashPayments = await tx.payment.findMany({
+            where: {
+              shiftId: s.id,
+              method: "CASH",
+              verificationStatus: { in: ["MANUAL_CONFIRMED", "GATEWAY_CONFIRMED"] },
+            },
+            select: { amountPaise: true },
+          });
+          const cashSalesPaise = cashPayments.reduce((sum, p) => sum + p.amountPaise, 0);
+          const cashInPaise = s.cashMovements
+            .filter((m) => m.movementType === "CASH_IN")
+            .reduce((sum, m) => sum + m.amountPaise, 0);
+          const cashOutPaise = s.cashMovements
+            .filter((m) => m.movementType === "CASH_OUT")
+            .reduce((sum, m) => sum + m.amountPaise, 0);
+          const cashRefunds = await tx.refund.findMany({
+            where: {
+              outletId: s.outletId,
+              method: "CASH",
+              createdAt: {
+                gte: s.openedAt,
+                ...(s.closedAt ? { lte: s.closedAt } : {}),
+              },
+            },
+            select: { amountPaise: true },
+          });
+          const cashRefundsPaise = cashRefunds.reduce((sum, r) => sum + r.amountPaise, 0);
+          const liveExpectedPaise = calculateShiftExpectedCashPaise({
+            openingFloatPaise: s.openingFloatPaise,
+            cashSalesPaise,
+            cashInPaise,
+            cashOutPaise,
+            cashRefundsPaise,
+          });
+
+          return {
+            ...s,
+            cashierName: cashierNameById.get(s.cashierUserId) ?? "Staff",
+            openingFloatRupees: paiseToRupees(s.openingFloatPaise),
+            cashSalesRupees: paiseToRupees(cashSalesPaise),
+            cashInRupees: paiseToRupees(cashInPaise),
+            cashOutRupees: paiseToRupees(cashOutPaise),
+            cashRefundsRupees: paiseToRupees(cashRefundsPaise),
+            liveExpectedCashRupees: paiseToRupees(liveExpectedPaise),
+            expectedCashRupees:
+              s.expectedCashPaise !== null ? paiseToRupees(s.expectedCashPaise) : null,
+            actualCashRupees:
+              s.actualCashPaise !== null ? paiseToRupees(s.actualCashPaise) : null,
+            varianceRupees:
+              s.variancePaise !== null ? paiseToRupees(s.variancePaise) : null,
+            cashMovements: s.cashMovements.map((m) => ({
+              ...m,
+              amountRupees: paiseToRupees(m.amountPaise),
+            })),
+          };
+        }),
+      );
+
+      return enriched;
+    });
   }
 }

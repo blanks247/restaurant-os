@@ -20,6 +20,7 @@ import type {
   CreateShiftRosterDto,
   CreateStaffTaskDto,
   ReviewLeaveRequestDto,
+  UpdateShiftRosterDto,
   UpdateStaffCompensationDto,
   UpdateStaffTaskStatusDto,
 } from "./staff-ops.dto";
@@ -128,17 +129,76 @@ export class StaffOpsService {
     return serializeBigInts({ attendance: record });
   }
 
-  async listAttendance(user: AuthenticatedTenantUser, outletId: string) {
+  async listAttendance(
+    user: AuthenticatedTenantUser,
+    outletId: string,
+    filters?: {
+      date?: string;
+      userId?: string;
+      status?: string;
+      page?: number;
+      limit?: number;
+    },
+  ) {
     this.assertOutletAccess(user, outletId);
-    const attendances = await withTenantContext(this.prisma, user.tenantId, (tx) =>
-      tx.staffAttendance.findMany({
-        where: { tenantId: user.tenantId, outletId },
-        include: { user: { select: { id: true, fullName: true, email: true } } },
-        orderBy: { clockInAt: "desc" },
-        take: 100,
-      }),
-    );
-    return serializeBigInts({ attendances });
+    const page = Math.max(1, filters?.page ?? 1);
+    const limit = Math.min(100, Math.max(1, filters?.limit ?? 20));
+    const skip = (page - 1) * limit;
+
+    const where: Record<string, unknown> = {
+      tenantId: user.tenantId,
+      outletId,
+    };
+    if (filters?.userId) where.userId = filters.userId;
+    if (filters?.status) where.status = filters.status;
+    if (filters?.date) {
+      const start = new Date(`${filters.date}T00:00:00.000Z`);
+      const end = new Date(`${filters.date}T23:59:59.999Z`);
+      if (!Number.isNaN(start.getTime())) {
+        where.clockInAt = { gte: start, lte: end };
+      }
+    }
+
+    const res = await withTenantContext(this.prisma, user.tenantId, async (tx) => {
+      const [attendances, total, activeSession, lastSessionToday] = await Promise.all([
+        tx.staffAttendance.findMany({
+          where,
+          include: { user: { select: { id: true, fullName: true, email: true } } },
+          orderBy: { clockInAt: "desc" },
+          skip,
+          take: limit,
+        }),
+        tx.staffAttendance.count({ where }),
+        tx.staffAttendance.findFirst({
+          where: {
+            tenantId: user.tenantId,
+            outletId,
+            userId: user.userId,
+            clockOutAt: null,
+          },
+          orderBy: { clockInAt: "desc" },
+        }),
+        tx.staffAttendance.findFirst({
+          where: {
+            tenantId: user.tenantId,
+            outletId,
+            userId: user.userId,
+            clockInAt: { gte: new Date(new Date().toISOString().slice(0, 10) + "T00:00:00.000Z") },
+          },
+          orderBy: { clockInAt: "desc" },
+        }),
+      ]);
+      return {
+        attendances,
+        total,
+        page,
+        limit,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+        activeSession,
+        lastSessionToday,
+      };
+    });
+    return serializeBigInts(res);
   }
 
   async createLeaveRequest(user: AuthenticatedTenantUser, dto: CreateLeaveRequestDto) {
@@ -184,6 +244,16 @@ export class StaffOpsService {
     leaveId: string,
     dto: ReviewLeaveRequestDto,
   ) {
+    if (
+      dto.status === "REJECTED" &&
+      (!dto.reviewNotes || dto.reviewNotes.trim().length < 3)
+    ) {
+      throw new BadRequestException({
+        code: "REJECTION_REASON_REQUIRED",
+        message: "A rejection reason (minimum 3 characters) is mandatory when rejecting a leave request.",
+      });
+    }
+
     const updated = await withTenantContext(this.prisma, user.tenantId, async (tx) => {
       const leave = await tx.staffLeaveRequest.findFirst({
         where: { id: leaveId, tenantId: user.tenantId },
@@ -216,22 +286,97 @@ export class StaffOpsService {
 
   async createShiftRoster(user: AuthenticatedTenantUser, dto: CreateShiftRosterDto) {
     this.assertOutletAccess(user, dto.outletId);
-    const roster = await withTenantContext(this.prisma, user.tenantId, (tx) =>
-      tx.staffShiftRoster.create({
+    if (!dto.isWeeklyOff && dto.startTime >= dto.endTime) {
+      throw new BadRequestException("Shift end time must be after start time.");
+    }
+    const shiftDate = new Date(dto.shiftDate);
+
+    const roster = await withTenantContext(this.prisma, user.tenantId, async (tx) => {
+      // Detect overlapping shifts for the same employee on the same date
+      const existingSameDay = await tx.staffShiftRoster.findMany({
+        where: {
+          tenantId: user.tenantId,
+          outletId: dto.outletId,
+          userId: dto.userId,
+          shiftDate,
+        },
+      });
+      for (const ex of existingSameDay) {
+        if (
+          ex.isWeeklyOff ||
+          dto.isWeeklyOff ||
+          (dto.startTime < ex.endTime && dto.endTime > ex.startTime)
+        ) {
+          throw new ConflictException({
+            code: "ROSTER_OVERLAP",
+            message: `Overlapping shift detected for this employee on ${dto.shiftDate} (${ex.isWeeklyOff ? "Weekly OFF" : `${ex.startTime}–${ex.endTime}`}).`,
+          });
+        }
+      }
+
+      return tx.staffShiftRoster.create({
         data: {
           tenantId: user.tenantId,
           outletId: dto.outletId,
           userId: dto.userId,
-          shiftDate: new Date(dto.shiftDate),
-          startTime: dto.startTime,
-          endTime: dto.endTime,
-          roleLabel: dto.roleLabel.trim(),
+          shiftDate,
+          startTime: dto.isWeeklyOff ? "00:00" : dto.startTime,
+          endTime: dto.isWeeklyOff ? "00:00" : dto.endTime,
+          roleLabel: dto.isWeeklyOff ? "Weekly OFF" : dto.roleLabel.trim(),
+          isWeeklyOff: dto.isWeeklyOff ?? false,
           notes: dto.notes?.trim() || null,
         },
-        include: { user: { select: { fullName: true } } },
-      }),
-    );
+        include: { user: { select: { id: true, fullName: true } } },
+      });
+    });
     return serializeBigInts({ roster });
+  }
+
+  async updateShiftRoster(
+    user: AuthenticatedTenantUser,
+    rosterId: string,
+    dto: UpdateShiftRosterDto,
+  ) {
+    const roster = await withTenantContext(this.prisma, user.tenantId, async (tx) => {
+      const found = await tx.staffShiftRoster.findFirst({
+        where: { id: rosterId, tenantId: user.tenantId },
+      });
+      if (!found) throw new NotFoundException("Shift roster not found.");
+      this.assertOutletAccess(user, found.outletId);
+
+      const nextOff = dto.isWeeklyOff ?? found.isWeeklyOff;
+      const nextStart = nextOff ? "00:00" : (dto.startTime ?? found.startTime);
+      const nextEnd = nextOff ? "00:00" : (dto.endTime ?? found.endTime);
+      if (!nextOff && nextStart >= nextEnd) {
+        throw new BadRequestException("Shift end time must be after start time.");
+      }
+
+      return tx.staffShiftRoster.update({
+        where: { id: found.id },
+        data: {
+          ...(dto.shiftDate ? { shiftDate: new Date(dto.shiftDate) } : {}),
+          startTime: nextStart,
+          endTime: nextEnd,
+          roleLabel: nextOff ? "Weekly OFF" : (dto.roleLabel?.trim() ?? found.roleLabel),
+          isWeeklyOff: nextOff,
+          ...(dto.notes !== undefined ? { notes: dto.notes.trim() || null } : {}),
+        },
+        include: { user: { select: { id: true, fullName: true } } },
+      });
+    });
+    return serializeBigInts({ roster });
+  }
+
+  async deleteShiftRoster(user: AuthenticatedTenantUser, rosterId: string) {
+    await withTenantContext(this.prisma, user.tenantId, async (tx) => {
+      const found = await tx.staffShiftRoster.findFirst({
+        where: { id: rosterId, tenantId: user.tenantId },
+      });
+      if (!found) throw new NotFoundException("Shift roster not found.");
+      this.assertOutletAccess(user, found.outletId);
+      await tx.staffShiftRoster.delete({ where: { id: found.id } });
+    });
+    return { deleted: true };
   }
 
   async listShiftRosters(user: AuthenticatedTenantUser, outletId: string) {
@@ -241,7 +386,7 @@ export class StaffOpsService {
         where: { tenantId: user.tenantId, outletId },
         include: { user: { select: { id: true, fullName: true } } },
         orderBy: [{ shiftDate: "asc" }, { startTime: "asc" }],
-        take: 100,
+        take: 200,
       }),
     );
     return serializeBigInts({ rosters });

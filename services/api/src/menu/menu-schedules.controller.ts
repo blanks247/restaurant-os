@@ -25,6 +25,7 @@ import {
   CreateMenuScheduleDto,
   DuplicateOutletMenuDto,
   ToggleMenuScheduleDto,
+  UpdateMenuScheduleDto,
 } from "./menu-schedules.dto";
 import { MenuSchedulesService } from "./menu-schedules.service";
 
@@ -49,6 +50,16 @@ export class MenuSchedulesController {
     @Query("outletId", ParseUUIDPipe) outletId: string,
   ) {
     return { data: await this.schedulesService.listSchedules(req.user!, outletId) };
+  }
+
+  @Patch("schedules/:id")
+  @RequirePermissions(PERMISSIONS.MENU_WRITE)
+  async updateSchedule(
+    @Req() req: TenantAuthenticatedRequest,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() dto: UpdateMenuScheduleDto,
+  ) {
+    return { data: await this.schedulesService.updateSchedule(req.user!, id, dto) };
   }
 
   @Patch("schedules/:id/toggle")

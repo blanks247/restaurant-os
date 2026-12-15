@@ -7,7 +7,7 @@ import {
 import { createHash } from "crypto";
 import { PrismaClient, withTenantContext } from "@restaurant-os/database";
 import type { AuthenticatedTenantUser } from "@restaurant-os/types";
-import { paiseToRupees, rupeesToPaise } from "@restaurant-os/utils";
+import { microUnitsToDisplay, paiseToRupees, rupeesToPaise } from "@restaurant-os/utils";
 import { KitchenGateway } from "../kitchen/kitchen.gateway";
 import { AuditLogService } from "../security/audit-log.service";
 import type {
@@ -143,6 +143,131 @@ export class MenuService {
 
   // --- PRODUCTS ---
 
+  /**
+   * Evaluates Menu Item -> Active Recipe -> Ingredient Stock -> Outlet Availability.
+   * Never marks products unavailable when they have no recipe or only unrelated ingredients are low.
+   */
+  private async computeRecipeStockAvailability(
+    tx: any,
+    tenantId: string,
+    outletId: string,
+    productIds: string[],
+  ): Promise<
+    Map<
+      string,
+      {
+        hasRecipe: boolean;
+        recipeStockAvailable: boolean;
+        missingIngredients: Array<{
+          itemId: string;
+          name: string;
+          requiredDisplay: string;
+          onHandDisplay: string;
+        }>;
+      }
+    >
+  > {
+    const result = new Map<
+      string,
+      {
+        hasRecipe: boolean;
+        recipeStockAvailable: boolean;
+        missingIngredients: Array<{
+          itemId: string;
+          name: string;
+          requiredDisplay: string;
+          onHandDisplay: string;
+        }>;
+      }
+    >();
+    if (!outletId || productIds.length === 0) return result;
+
+    const recipes = await tx.recipe.findMany({
+      where: {
+        tenantId,
+        productId: { in: productIds },
+        variantId: null,
+        isActive: true,
+        activeVersionId: { not: null },
+      },
+      select: { id: true, productId: true, activeVersionId: true },
+    });
+
+    if (recipes.length === 0) return result;
+
+    const activeVersionIds = recipes
+      .map((r: { activeVersionId: string | null }) => r.activeVersionId)
+      .filter((id: string | null): id is string => Boolean(id));
+
+    const versionIngredients = await tx.recipeIngredient.findMany({
+      where: {
+        tenantId,
+        versionId: { in: activeVersionIds },
+        packagingScope: "NONE",
+        isOptional: false,
+      },
+      include: {
+        item: {
+          select: { id: true, nameI18n: true, baseUnit: true },
+        },
+      },
+    });
+
+    const ingByVersion = new Map<string, typeof versionIngredients>();
+    const neededItemIds = new Set<string>();
+    for (const ing of versionIngredients) {
+      const list = ingByVersion.get(ing.versionId) ?? [];
+      list.push(ing);
+      ingByVersion.set(ing.versionId, list);
+      neededItemIds.add(ing.itemId);
+    }
+
+    const balances = await tx.outletStockBalance.findMany({
+      where: {
+        tenantId,
+        outletId,
+        itemId: { in: Array.from(neededItemIds) },
+      },
+      select: { itemId: true, onHandMicro: true },
+    });
+    const balanceByItem = new Map<string, bigint>(
+      balances.map((b: { itemId: string; onHandMicro: bigint }) => [b.itemId, b.onHandMicro]),
+    );
+
+    for (const r of recipes) {
+      const ings = r.activeVersionId ? (ingByVersion.get(r.activeVersionId) ?? []) : [];
+      const missing: Array<{
+        itemId: string;
+        name: string;
+        requiredDisplay: string;
+        onHandDisplay: string;
+      }> = [];
+      for (const ing of ings) {
+        const bufferBps = BigInt(ing.wastageBufferBps ?? 0);
+        const requiredMicro =
+          (BigInt(ing.quantityMicro) * (10000n + bufferBps) + 9999n) / 10000n;
+        const onHandMicro = balanceByItem.get(ing.itemId) ?? 0n;
+        if (onHandMicro < requiredMicro) {
+          const nameObj = (ing.item?.nameI18n ?? {}) as Record<string, string>;
+          const itemName = nameObj["en-IN"] ?? Object.values(nameObj)[0] ?? "Ingredient";
+          missing.push({
+            itemId: ing.itemId,
+            name: itemName,
+            requiredDisplay: `${microUnitsToDisplay(requiredMicro)} ${ing.item?.baseUnit ?? ""}`.trim(),
+            onHandDisplay: `${microUnitsToDisplay(onHandMicro)} ${ing.item?.baseUnit ?? ""}`.trim(),
+          });
+        }
+      }
+      result.set(r.productId, {
+        hasRecipe: true,
+        recipeStockAvailable: missing.length === 0,
+        missingIngredients: missing,
+      });
+    }
+
+    return result;
+  }
+
   async listProducts(user: AuthenticatedTenantUser, outletId?: string) {
     if (outletId) {
       this.assertOutletAuthorized(user, outletId);
@@ -162,18 +287,57 @@ export class MenuService {
         orderBy: { createdAt: "asc" },
       });
 
+      const stockMap = outletId
+        ? await this.computeRecipeStockAvailability(
+            tx,
+            user.tenantId,
+            outletId,
+            products.map((p) => p.id),
+          )
+        : new Map();
+
       return products.map((p) => {
         const override =
           "outletOverrides" in p && Array.isArray(p.outletOverrides)
             ? p.outletOverrides[0]
             : undefined;
+        const manualAvailable = override ? override.isAvailable : p.isActive;
+        const manualStatus =
+          override?.availabilityStatus ??
+          (manualAvailable ? "AVAILABLE" : "OUT_OF_STOCK");
+        const stockInfo = stockMap.get(p.id);
+        const recipeStockAvailable = stockInfo ? stockInfo.recipeStockAvailable : true;
+        const effectiveAvailable = manualAvailable && recipeStockAvailable;
+        const effectiveStatus = !manualAvailable
+          ? manualStatus
+          : !recipeStockAvailable
+            ? "OUT_OF_STOCK"
+            : "AVAILABLE";
+        const unavailabilityReason = !manualAvailable
+          ? manualStatus === "PERMANENTLY_DISABLED"
+            ? "Permanently Disabled"
+            : manualStatus === "TEMPORARILY_UNAVAILABLE"
+              ? "Temporarily Unavailable"
+              : "Manually marked Out of Stock"
+          : !recipeStockAvailable
+            ? `Insufficient ingredients: ${stockInfo.missingIngredients
+                .map((m: { name: string; onHandDisplay: string; requiredDisplay: string }) => `${m.name} (${m.onHandDisplay} / ${m.requiredDisplay})`)
+                .join(", ")}`
+            : null;
+
         return {
           ...p,
           effectivePricePaise: override?.priceOverridePaise ?? p.basePricePaise,
           effectivePriceRupees: paiseToRupees(
             override?.priceOverridePaise ?? p.basePricePaise,
           ),
-          isAvailable: override ? override.isAvailable : p.isActive,
+          isAvailable: effectiveAvailable,
+          manualAvailable,
+          availabilityStatus: effectiveStatus,
+          hasRecipe: stockInfo?.hasRecipe ?? false,
+          recipeStockAvailable,
+          missingIngredients: stockInfo?.missingIngredients ?? [],
+          unavailabilityReason,
         };
       });
     });
@@ -231,6 +395,9 @@ export class MenuService {
         ? rupeesToPaise(dto.priceOverrideRupees)
         : undefined;
 
+    const availabilityStatus =
+      dto.availabilityStatus ?? (dto.isAvailable ? "AVAILABLE" : "OUT_OF_STOCK");
+
     const override = await withTenantContext(this.prisma, user.tenantId, (tx) =>
       tx.outletProductOverride.upsert({
         where: {
@@ -242,6 +409,7 @@ export class MenuService {
         },
         update: {
           isAvailable: dto.isAvailable,
+          availabilityStatus,
           ...(priceOverridePaise !== undefined
             ? {
                 priceOverridePaise,
@@ -254,6 +422,7 @@ export class MenuService {
           outletId,
           productId,
           isAvailable: dto.isAvailable,
+          availabilityStatus,
           ...(priceOverridePaise !== undefined
             ? {
                 priceOverridePaise,
@@ -315,6 +484,13 @@ export class MenuService {
           }),
         ]);
 
+      const stockMap = await this.computeRecipeStockAvailability(
+        tx,
+        user.tenantId,
+        outletId,
+        products.map((p) => p.id),
+      );
+
       return {
         outletId,
         taxGroups,
@@ -322,11 +498,35 @@ export class MenuService {
         products: products.map(({ outletOverrides, ...p }) => {
           const ov = outletOverrides[0];
           const effectivePricePaise = ov?.priceOverridePaise ?? p.basePricePaise;
+          const manualAvailable = ov ? ov.isAvailable : true;
+          const manualStatus =
+            ov?.availabilityStatus ?? (manualAvailable ? "AVAILABLE" : "OUT_OF_STOCK");
+          const stockInfo = stockMap.get(p.id);
+          const recipeStockAvailable = stockInfo ? stockInfo.recipeStockAvailable : true;
+          const effectiveAvailable = manualAvailable && recipeStockAvailable;
+          const unavailabilityReason = !manualAvailable
+            ? manualStatus === "PERMANENTLY_DISABLED"
+              ? "Permanently Disabled"
+              : manualStatus === "TEMPORARILY_UNAVAILABLE"
+                ? "Temporarily Unavailable"
+                : "Out of Stock"
+            : !recipeStockAvailable
+              ? `Insufficient ingredients: ${stockInfo!.missingIngredients
+                  .map((m) => `${m.name} (${m.onHandDisplay}/${m.requiredDisplay})`)
+                  .join(", ")}`
+              : null;
           return {
             ...p,
             effectivePricePaise,
             effectivePriceRupees: paiseToRupees(effectivePricePaise),
-            isAvailable: ov ? ov.isAvailable : true,
+            isAvailable: effectiveAvailable,
+            availabilityStatus: !manualAvailable
+              ? manualStatus
+              : !recipeStockAvailable
+                ? "OUT_OF_STOCK"
+                : "AVAILABLE",
+            recipeStockAvailable,
+            unavailabilityReason,
           };
         }),
         tables,

@@ -1,4 +1,5 @@
 import {
+  ArrayMinSize,
   IsArray,
   IsBoolean,
   IsEnum,
@@ -8,6 +9,7 @@ import {
   IsOptional,
   IsString,
   Matches,
+  Max,
   Min,
   MinLength,
   ValidateNested,
@@ -94,17 +96,47 @@ export class CreateOrderDto {
   @IsString()
   notes?: string;
 
+  /** When false, creates/parks the order without dispatching a KOT to the kitchen yet. Defaults to true. */
+  @IsOptional()
+  @IsBoolean()
+  dispatchKot?: boolean;
+
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => OrderItemInputDto)
   items!: OrderItemInputDto[];
 }
 
+export class AddOrderItemsDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => OrderItemInputDto)
+  items!: OrderItemInputDto[];
+}
+
+export class CancelOrderDto {
+  @IsString()
+  @MinLength(3)
+  reason!: string;
+}
+
 export class FinalizeBillDto {
+  @IsOptional()
+  @IsIn(["AMOUNT", "PERCENT"])
+  discountType?: "AMOUNT" | "PERCENT";
+
   @IsOptional()
   @IsNumber()
   @Min(0)
+  @Max(10000000)
   discountRupees?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  discountPercent?: number;
 
   @IsOptional()
   @IsString()
@@ -117,6 +149,33 @@ export class FinalizeBillDto {
   @IsOptional()
   @IsString()
   offlineBillRef?: string;
+}
+
+export class ReplaceBillItemDto {
+  @IsString()
+  removedOrderItemId!: string;
+
+  @IsString()
+  replacementProductId!: string;
+
+  @IsInt()
+  @Min(1)
+  replacementQuantity!: number;
+
+  @IsString()
+  @MinLength(3)
+  reason!: string;
+
+  @IsIn(["CASH", "UPI", "CARD", "WALLET", "OTHER"])
+  paymentMethod!: "CASH" | "UPI" | "CARD" | "WALLET" | "OTHER";
+
+  @IsOptional()
+  @Matches(/^\d{4,6}$/)
+  managerOverridePin?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  foodAlreadyPrepared?: boolean;
 }
 
 export class CapturePaymentDto {

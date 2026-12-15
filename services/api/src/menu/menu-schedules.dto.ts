@@ -58,6 +58,67 @@ export class CreateMenuScheduleDto {
   @IsArray()
   @IsString({ each: true })
   productIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  categoryIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsIn(["DINE_IN", "TAKEAWAY", "DELIVERY"], { each: true })
+  orderTypes?: Array<"DINE_IN" | "TAKEAWAY" | "DELIVERY">;
+}
+
+export class UpdateMenuScheduleDto {
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  name?: string;
+
+  @IsOptional()
+  @IsIn(["HAPPY_HOUR", "BREAKFAST", "LUNCH", "DINNER", "SEASONAL", "CUSTOM"])
+  scheduleType?: "HAPPY_HOUR" | "BREAKFAST" | "LUNCH" | "DINNER" | "SEASONAL" | "CUSTOM";
+
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  daysOfWeek?: number[];
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{2}:\d{2}$/)
+  startTime?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{2}:\d{2}$/)
+  endTime?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(9000)
+  discountBps?: number;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  productIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  categoryIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsIn(["DINE_IN", "TAKEAWAY", "DELIVERY"], { each: true })
+  orderTypes?: Array<"DINE_IN" | "TAKEAWAY" | "DELIVERY">;
+
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
 }
 
 export class ToggleMenuScheduleDto {
@@ -91,8 +152,8 @@ export class BulkMenuProductRowDto {
   basePricePaise!: number;
 
   @IsOptional()
-  @IsIn(["VEG", "NON_VEG", "EGG", "VEGAN"])
-  foodType?: "VEG" | "NON_VEG" | "EGG" | "VEGAN";
+  @IsIn(["VEG", "NON_VEG", "EGG", "VEGAN", "JAIN", "NOT_APPLICABLE"])
+  foodType?: "VEG" | "NON_VEG" | "EGG" | "VEGAN" | "JAIN" | "NOT_APPLICABLE";
 }
 
 export class BulkMenuImportDto {

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseUUIDPipe,
@@ -26,6 +27,7 @@ import {
   CreateShiftRosterDto,
   CreateStaffTaskDto,
   ReviewLeaveRequestDto,
+  UpdateShiftRosterDto,
   UpdateStaffCompensationDto,
   UpdateStaffTaskStatusDto,
 } from "./staff-ops.dto";
@@ -53,8 +55,21 @@ export class StaffOpsController {
   async listAttendance(
     @Req() req: TenantAuthenticatedRequest,
     @Query("outletId", ParseUUIDPipe) outletId: string,
+    @Query("date") date?: string,
+    @Query("userId") userId?: string,
+    @Query("status") status?: string,
+    @Query("page") page?: string,
+    @Query("limit") limit?: string,
   ) {
-    return { data: await this.staffOpsService.listAttendance(req.user!, outletId) };
+    return {
+      data: await this.staffOpsService.listAttendance(req.user!, outletId, {
+        date,
+        userId,
+        status,
+        page: page ? Number(page) : undefined,
+        limit: limit ? Number(limit) : undefined,
+      }),
+    };
   }
 
   @Post("leaves")
@@ -101,6 +116,25 @@ export class StaffOpsController {
     @Query("outletId", ParseUUIDPipe) outletId: string,
   ) {
     return { data: await this.staffOpsService.listShiftRosters(req.user!, outletId) };
+  }
+
+  @Patch("rosters/:id")
+  @RequirePermissions(PERMISSIONS.STAFF_MANAGE)
+  async updateRoster(
+    @Req() req: TenantAuthenticatedRequest,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() dto: UpdateShiftRosterDto,
+  ) {
+    return { data: await this.staffOpsService.updateShiftRoster(req.user!, id, dto) };
+  }
+
+  @Delete("rosters/:id")
+  @RequirePermissions(PERMISSIONS.STAFF_MANAGE)
+  async deleteRoster(
+    @Req() req: TenantAuthenticatedRequest,
+    @Param("id", ParseUUIDPipe) id: string,
+  ) {
+    return { data: await this.staffOpsService.deleteShiftRoster(req.user!, id) };
   }
 
   @Post("tasks")

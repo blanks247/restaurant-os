@@ -62,8 +62,8 @@ export class CreateProductDto {
   descriptionI18n?: Record<string, string>;
 
   @IsOptional()
-  @IsIn(["VEG", "NON_VEG", "EGG"])
-  dietaryType?: "VEG" | "NON_VEG" | "EGG";
+  @IsIn(["VEG", "NON_VEG", "EGG", "VEGAN", "JAIN", "NOT_APPLICABLE"])
+  dietaryType?: "VEG" | "NON_VEG" | "EGG" | "VEGAN" | "JAIN" | "NOT_APPLICABLE";
 
   /** Price in rupees — converted to exact integer paise via @restaurant-os/utils */
   @IsNumber()
@@ -74,6 +74,14 @@ export class CreateProductDto {
 export class ToggleAvailabilityDto {
   @IsBoolean()
   isAvailable!: boolean;
+
+  @IsOptional()
+  @IsIn(["AVAILABLE", "OUT_OF_STOCK", "TEMPORARILY_UNAVAILABLE", "PERMANENTLY_DISABLED"])
+  availabilityStatus?:
+    | "AVAILABLE"
+    | "OUT_OF_STOCK"
+    | "TEMPORARILY_UNAVAILABLE"
+    | "PERMANENTLY_DISABLED";
 
   @IsOptional()
   @IsNumber()

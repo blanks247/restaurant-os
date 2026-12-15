@@ -59,7 +59,7 @@
     "priceRupees": "Price (₹)",
     "dietaryType": "Dietary Type",
     "available": "Available",
-    "unavailable": "Out of Stock (86'd)",
+    "unavailable": "Out of Stock",
     "noProducts": "No menu items yet. Add your first item or import sample data in Onboarding."
   },
   "operations": {
@@ -130,7 +130,7 @@
     "delayedAlert": "DELAYED",
     "wsLive": "Live WebSocket",
     "pollingFallback": "Polling Fallback",
-    "toggle86d": "86'd Items",
+    "toggle86d": "Item Availability",
     "noActiveKots": "No active kitchen orders right now.",
     "darkMode": "Dark KDS",
     "lightMode": "Light KDS"

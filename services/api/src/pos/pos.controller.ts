@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -18,6 +19,8 @@ import {
   type TenantAuthenticatedRequest,
 } from "../security/tenant-auth.guard";
 import {
+  AddOrderItemsDto,
+  CancelOrderDto,
   CapturePaymentDto,
   CashMovementDto,
   CloseShiftDto,
@@ -26,6 +29,7 @@ import {
   MergeOrdersDto,
   OpenShiftDto,
   RefundBillDto,
+  ReplaceBillItemDto,
   SplitOrderDto,
   VoidBillDto,
 } from "./pos.dto";
@@ -131,6 +135,41 @@ export class PosController {
     return { data: await this.billingService.setHoldStatus(req.user!, orderId, false) };
   }
 
+  @Post("orders/:id/items")
+  @RequirePermissions(PERMISSIONS.POS_ORDER_CREATE)
+  async addOrderItems(
+    @Param("id") orderId: string,
+    @Body() dto: AddOrderItemsDto,
+    @Req() req: Request & TenantAuthenticatedRequest,
+  ) {
+    return {
+      data: await this.billingService.addOrderItems(req.user!, orderId, dto, req.ip),
+    };
+  }
+
+  @Post("orders/:id/dispatch-kot")
+  @RequirePermissions(PERMISSIONS.POS_ORDER_CREATE)
+  async dispatchKot(
+    @Param("id") orderId: string,
+    @Req() req: Request & TenantAuthenticatedRequest,
+  ) {
+    return {
+      data: await this.billingService.dispatchKotForOrder(req.user!, orderId, req.ip),
+    };
+  }
+
+  @Delete("orders/:id")
+  @RequirePermissions(PERMISSIONS.POS_ORDER_CREATE)
+  async cancelOrder(
+    @Param("id") orderId: string,
+    @Body() dto: CancelOrderDto,
+    @Req() req: Request & TenantAuthenticatedRequest,
+  ) {
+    return {
+      data: await this.billingService.cancelOrder(req.user!, orderId, dto, req.ip),
+    };
+  }
+
   @Post("orders/:id/split")
   @RequirePermissions(PERMISSIONS.POS_BILL_FINALIZE)
   async splitOrder(
@@ -199,6 +238,18 @@ export class PosController {
   ) {
     return {
       data: await this.billingService.refundBill(req.user!, billId, dto, req.ip),
+    };
+  }
+
+  @Post("bills/:id/replace-item")
+  @RequirePermissions(PERMISSIONS.POS_PAYMENT_CAPTURE)
+  async replaceBillItem(
+    @Param("id") billId: string,
+    @Body() dto: ReplaceBillItemDto,
+    @Req() req: Request & TenantAuthenticatedRequest,
+  ) {
+    return {
+      data: await this.billingService.replaceBillItem(req.user!, billId, dto, req.ip),
     };
   }
 }

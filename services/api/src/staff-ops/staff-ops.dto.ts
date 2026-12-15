@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsDateString,
   IsIn,
   IsNotEmpty,
@@ -86,6 +87,39 @@ export class CreateShiftRosterDto {
   @IsString()
   @IsNotEmpty()
   roleLabel!: string;
+
+  @IsOptional()
+  @IsBoolean()
+  isWeeklyOff?: boolean;
+
+  @IsOptional()
+  @IsString()
+  notes?: string;
+}
+
+export class UpdateShiftRosterDto {
+  @IsOptional()
+  @IsDateString()
+  shiftDate?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{2}:\d{2}$/)
+  startTime?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{2}:\d{2}$/)
+  endTime?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  roleLabel?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  isWeeklyOff?: boolean;
 
   @IsOptional()
   @IsString()
