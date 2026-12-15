@@ -12,6 +12,7 @@ import type {
   BulkMenuImportDto,
   CreateMenuScheduleDto,
   DuplicateOutletMenuDto,
+  UpdateMenuScheduleDto,
 } from "./menu-schedules.dto";
 
 @Injectable()
@@ -32,6 +33,9 @@ export class MenuSchedulesService {
 
   async createSchedule(user: AuthenticatedTenantUser, dto: CreateMenuScheduleDto) {
     this.assertOutletAccess(user, dto.outletId);
+    if (dto.startTime >= dto.endTime) {
+      throw new BadRequestException("End time must be after start time (same-day window).");
+    }
     const schedule = await withTenantContext(this.prisma, user.tenantId, (tx) =>
       tx.menuSchedule.create({
         data: {
@@ -46,6 +50,8 @@ export class MenuSchedulesService {
           validTo: dto.validTo ? new Date(dto.validTo) : null,
           discountBps: dto.discountBps ?? 0,
           productIds: dto.productIds ?? [],
+          categoryIds: dto.categoryIds ?? [],
+          orderTypes: dto.orderTypes ?? ["DINE_IN", "TAKEAWAY", "DELIVERY"],
           isActive: true,
         },
       }),
@@ -64,6 +70,49 @@ export class MenuSchedulesService {
       schedule: {
         ...schedule,
         isActiveNow: isMenuScheduleActiveNow(schedule),
+      },
+    });
+  }
+
+  async updateSchedule(
+    user: AuthenticatedTenantUser,
+    scheduleId: string,
+    dto: UpdateMenuScheduleDto,
+  ) {
+    const updated = await withTenantContext(this.prisma, user.tenantId, async (tx) => {
+      const found = await tx.menuSchedule.findFirst({
+        where: { id: scheduleId, tenantId: user.tenantId },
+      });
+      if (!found) throw new NotFoundException("Menu schedule not found.");
+      this.assertOutletAccess(user, found.outletId);
+
+      const nextStart = dto.startTime ?? found.startTime;
+      const nextEnd = dto.endTime ?? found.endTime;
+      if (nextStart >= nextEnd) {
+        throw new BadRequestException("End time must be after start time.");
+      }
+
+      return tx.menuSchedule.update({
+        where: { id: found.id },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+          ...(dto.scheduleType !== undefined ? { scheduleType: dto.scheduleType } : {}),
+          ...(dto.daysOfWeek !== undefined ? { daysOfWeek: dto.daysOfWeek } : {}),
+          ...(dto.startTime !== undefined ? { startTime: dto.startTime } : {}),
+          ...(dto.endTime !== undefined ? { endTime: dto.endTime } : {}),
+          ...(dto.discountBps !== undefined ? { discountBps: dto.discountBps } : {}),
+          ...(dto.productIds !== undefined ? { productIds: dto.productIds } : {}),
+          ...(dto.categoryIds !== undefined ? { categoryIds: dto.categoryIds } : {}),
+          ...(dto.orderTypes !== undefined ? { orderTypes: dto.orderTypes } : {}),
+          ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+        },
+      });
+    });
+
+    return serializeBigInts({
+      schedule: {
+        ...updated,
+        isActiveNow: updated.isActive && isMenuScheduleActiveNow(updated),
       },
     });
   }

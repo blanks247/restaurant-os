@@ -59,7 +59,7 @@
     "priceRupees": "ధర (₹)",
     "dietaryType": "రకం",
     "available": "అందుబాటులో ఉంది",
-    "unavailable": "స్టాక్ లేదు (86'd)",
+    "unavailable": "స్టాక్ లేదు",
     "noProducts": "ఇంకా మెనూ ఐటెమ్స్ లేవు. మీ మొదటి ఐటెమ్‌ను జోడించండి లేదా సెటప్ నుండి నమూనా డేటాను దిగుమతి చేయండి."
   },
   "operations": {
@@ -130,7 +130,7 @@
     "delayedAlert": "ఆలస్యం",
     "wsLive": "లైవ్ వెబ్‌సాకెట్",
     "pollingFallback": "పోలింగ్ మోడ్",
-    "toggle86d": "86'd ఐటెమ్స్",
+    "toggle86d": "ఐటెమ్ అందుబాటు",
     "noActiveKots": "ప్రస్తుతం యాక్టివ్ కిచెన్ ఆర్డర్లు లేవు.",
     "darkMode": "డార్క్ KDS",
     "lightMode": "లైట్ KDS"

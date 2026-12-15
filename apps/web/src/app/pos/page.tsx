@@ -46,10 +46,12 @@ interface CatalogProduct {
   shortCode: string | null;
   barcode: string | null;
   nameI18n: Record<string, string>;
-  dietaryType: "VEG" | "NON_VEG" | "EGG";
+  dietaryType: "VEG" | "NON_VEG" | "EGG" | "VEGAN" | "JAIN" | "NOT_APPLICABLE";
   effectivePricePaise: number;
   effectivePriceRupees: number;
   isAvailable: boolean;
+  availabilityStatus?: string;
+  unavailabilityReason?: string | null;
 }
 
 interface CatalogTable {
@@ -78,19 +80,29 @@ interface OpenOrderRecord {
   orderNumber: string;
   orderType: string;
   status: string;
+  createdAt?: string;
+  table?: { id: string; tableNumber: string; sectionName: string } | null;
+  kots?: Array<{ id: string; kotNumber: string; status: string; firedAt: string }>;
   items: Array<{
     id: string;
     productId: string;
     productNameSnapshot: string;
     quantity: number;
     unitPricePaise: number;
+    lineTotalPaise?: number;
     status: string;
   }>;
-  bill?: { id: string } | null;
+  bill?: {
+    id: string;
+    invoiceNumber: string;
+    grandTotalPaise: number;
+    status: string;
+  } | null;
 }
 
 interface FinalizedReceipt {
   invoiceNumber: string;
+  orderId?: string;
   grandTotalRupees: number;
   subtotalRupees: number;
   discountRupees: number;
@@ -127,15 +139,42 @@ export default function PosPage() {
   >("DINE_IN");
   const [selectedTableId, setSelectedTableId] = useState("");
   const [cart, setCart] = useState<CartLine[]>([]);
+  const [discountType, setDiscountType] = useState<"AMOUNT" | "PERCENT">("AMOUNT");
   const [discountRupees, setDiscountRupees] = useState("0");
+  const [discountPercent, setDiscountPercent] = useState("0");
   const [discountReason, setDiscountReason] = useState("");
+  const [discountError, setDiscountError] = useState<string | null>(null);
   const [activeShiftId, setActiveShiftId] = useState<string | null>(null);
   const [openOrders, setOpenOrders] = useState<OpenOrderRecord[]>([]);
+  const [recentBilledOrders, setRecentBilledOrders] = useState<OpenOrderRecord[]>([]);
   const [ordersDrawerOpen, setOrdersDrawerOpen] = useState(false);
+  const [heldSearch, setHeldSearch] = useState("");
+  const [heldTypeFilter, setHeldTypeFilter] = useState("ALL");
+  const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null);
+  const [deleteReason, setDeleteReason] = useState("");
   const [mergeSelectedIds, setMergeSelectedIds] = useState<string[]>([]);
   const [splitTargetOrder, setSplitTargetOrder] = useState<OpenOrderRecord | null>(null);
   const [splitItemIds, setSplitItemIds] = useState<string[]>([]);
   const [resumedOrderId, setResumedOrderId] = useState<string | null>(null);
+  const [activeOrderMeta, setActiveOrderMeta] = useState<{
+    orderNumber: string;
+    createdAt: string;
+    kotDispatchedAt: string | null;
+    dispatchedCount: number;
+  } | null>(null);
+
+  // Post-billing Refund & Item Replacement modal state
+  const [adjustDrawerOpen, setAdjustDrawerOpen] = useState(false);
+  const [adjustOrder, setAdjustOrder] = useState<OpenOrderRecord | null>(null);
+  const [adjustMode, setAdjustMode] = useState<"REFUND" | "REPLACE">("REPLACE");
+  const [refundAmount, setRefundAmount] = useState("");
+  const [replaceRemovedItemId, setReplaceRemovedItemId] = useState("");
+  const [replaceNewProductId, setReplaceNewProductId] = useState("");
+  const [replaceNewQty, setReplaceNewQty] = useState("1");
+  const [adjustReason, setAdjustReason] = useState("");
+  const [adjustMethod, setAdjustMethod] = useState<"CASH" | "UPI" | "CARD">("CASH");
+  const [adjustPin, setAdjustPin] = useState("");
+  const [foodPrepared, setFoodPrepared] = useState(false);
 
   // Checkout / Split Payment state
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
@@ -159,6 +198,9 @@ export default function PosPage() {
         orders.filter(
           (o) => !o.bill && (o.status === "OPEN" || o.status === "HELD"),
         ),
+      );
+      setRecentBilledOrders(
+        orders.filter((o) => o.bill && o.bill.status !== "VOIDED").slice(0, 15),
       );
     } catch {
       // ignore background list errors
@@ -408,10 +450,33 @@ export default function PosPage() {
       (sum, line) => sum + line.product.effectivePricePaise * line.quantity,
       0,
     );
-    const discPaise = Math.min(
-      rawSubtotalPaise,
-      rupeesToPaise(Math.max(0, Number(discountRupees) || 0)),
-    );
+
+    let discPaise = 0;
+    let validationMsg: string | null = null;
+    if (discountType === "PERCENT") {
+      const pct = Number(discountPercent);
+      if (Number.isNaN(pct) || pct < 0) {
+        validationMsg = "Discount percentage cannot be negative.";
+      } else if (pct > 100) {
+        validationMsg = "Percentage discount cannot exceed 100%.";
+      } else {
+        discPaise = Math.round((rawSubtotalPaise * pct) / 100);
+      }
+    } else {
+      const amt = Number(discountRupees);
+      if (Number.isNaN(amt) || amt < 0) {
+        validationMsg = "Discount amount cannot be negative.";
+      } else if (amt > 10_000_000) {
+        validationMsg = "Discount value is unusually large.";
+      } else {
+        const candidatePaise = rupeesToPaise(amt);
+        if (rawSubtotalPaise > 0 && candidatePaise > rawSubtotalPaise) {
+          validationMsg = "Discount cannot exceed the eligible bill subtotal.";
+        }
+        discPaise = Math.min(rawSubtotalPaise, candidatePaise);
+      }
+    }
+    setDiscountError(validationMsg);
 
     let taxablePaise = 0;
     let taxTotalPaise = 0;
@@ -445,13 +510,14 @@ export default function PosPage() {
       taxablePaise + taxTotalPaise,
     );
     return {
+      rawSubtotalRupees: paiseToRupees(rawSubtotalPaise),
       subtotalRupees: paiseToRupees(taxablePaise),
       discountRupees: paiseToRupees(discPaise),
       taxTotalRupees: paiseToRupees(taxTotalPaise),
       roundOffRupees: paiseToRupees(roundOffPaise),
       grandTotalRupees: paiseToRupees(payablePaise),
     };
-  }, [cart, discountRupees, taxGroupMap]);
+  }, [cart, discountType, discountRupees, discountPercent, taxGroupMap]);
 
   function addToCart(product: CatalogProduct) {
     if (!product.isAvailable) return;
@@ -488,9 +554,64 @@ export default function PosPage() {
     setFeedback(null);
     try {
       const outletId = await ensureActiveOutletId();
-      const orderRes = await apiRequest<{ order: { id: string; orderNumber: string } }>(
-        "/api/v1/orders",
-        {
+      let targetOrderId = resumedOrderId;
+      let targetOrderNumber = activeOrderMeta?.orderNumber ?? "";
+
+      if (!targetOrderId) {
+        const orderRes = await apiRequest<{ order: { id: string; orderNumber: string } }>(
+          "/api/v1/orders",
+          {
+            method: "POST",
+            locale,
+            body: {
+              outletId,
+              shiftId: activeShiftId ?? undefined,
+              tableId: orderType === "DINE_IN" && selectedTableId ? selectedTableId : undefined,
+              idempotencyKey: generateUuidV7(),
+              orderType,
+              dispatchKot: false, // Holding a bill NEVER dispatches duplicate KOTs!
+              items: cart.map((l) => ({
+                productId: l.product.id,
+                quantity: l.quantity,
+                kitchenNotes: l.notes || undefined,
+              })),
+            },
+          },
+        );
+        targetOrderId = orderRes.order.id;
+        targetOrderNumber = orderRes.order.orderNumber;
+      }
+
+      await apiRequest(`/api/v1/orders/${targetOrderId}/hold`, {
+        method: "PATCH",
+        locale,
+      });
+      setCart([]);
+      setResumedOrderId(null);
+      setActiveOrderMeta(null);
+      await refreshOpenOrders(outletId);
+      setFeedback(`Order ${targetOrderNumber} parked on hold (no duplicate KOT dispatched).`);
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : "Failed to hold bill.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSendToKitchen() {
+    if (cart.length === 0) return;
+    if (!isOnline || (typeof navigator !== "undefined" && !navigator.onLine)) {
+      setFeedback("Sending KOT to kitchen requires network connectivity.");
+      return;
+    }
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const outletId = await ensureActiveOutletId();
+      if (!resumedOrderId) {
+        const orderRes = await apiRequest<{
+          order: { id: string; orderNumber: string; createdAt: string; kots: Array<{ firedAt: string }> };
+        }>("/api/v1/orders", {
           method: "POST",
           locale,
           body: {
@@ -499,24 +620,135 @@ export default function PosPage() {
             tableId: orderType === "DINE_IN" && selectedTableId ? selectedTableId : undefined,
             idempotencyKey: generateUuidV7(),
             orderType,
+            dispatchKot: true,
             items: cart.map((l) => ({
               productId: l.product.id,
               quantity: l.quantity,
               kitchenNotes: l.notes || undefined,
             })),
           },
-        },
-      );
-      await apiRequest(`/api/v1/orders/${orderRes.order.id}/hold`, {
-        method: "PATCH",
-        locale,
-      });
-      setCart([]);
-      setResumedOrderId(null);
-      await refreshOpenOrders(outletId);
-      setFeedback(`Order ${orderRes.order.orderNumber} placed on hold.`);
+        });
+        setResumedOrderId(orderRes.order.id);
+        setActiveOrderMeta({
+          orderNumber: orderRes.order.orderNumber,
+          createdAt: orderRes.order.createdAt,
+          kotDispatchedAt: orderRes.order.kots?.[0]?.firedAt ?? new Date().toISOString(),
+          dispatchedCount: orderRes.order.kots?.length ?? 1,
+        });
+        await refreshOpenOrders(outletId);
+        setFeedback(`Order ${orderRes.order.orderNumber} sent to Kitchen (KOT dispatched).`);
+      } else {
+        const kotRes = await apiRequest<{
+          dispatchedKots: Array<{ kotNumber: string; firedAt: string }>;
+          alreadyDispatched: boolean;
+        }>(`/api/v1/orders/${resumedOrderId}/dispatch-kot`, {
+          method: "POST",
+          locale,
+        });
+        if (kotRes.alreadyDispatched) {
+          setFeedback("All items on this order have already been sent to the kitchen (no duplicate KOT created).");
+        } else {
+          setActiveOrderMeta((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  kotDispatchedAt:
+                    kotRes.dispatchedKots[0]?.firedAt ?? new Date().toISOString(),
+                  dispatchedCount: prev.dispatchedCount + kotRes.dispatchedKots.length,
+                }
+              : prev,
+          );
+          await refreshOpenOrders(outletId);
+          setFeedback(
+            `Dispatched ${kotRes.dispatchedKots.length} new KOT ticket(s) for newly added items.`,
+          );
+        }
+      }
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : "Failed to hold bill.");
+      setFeedback(err instanceof Error ? err.message : "Failed to dispatch KOT.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteHeldOrder(orderId: string) {
+    if (deleteReason.trim().length < 3) {
+      setFeedback("Please enter a deletion reason (minimum 3 characters).");
+      return;
+    }
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await apiRequest(`/api/v1/orders/${orderId}`, {
+        method: "DELETE",
+        locale,
+        body: { reason: deleteReason.trim() },
+      });
+      setDeletingOrderId(null);
+      setDeleteReason("");
+      await refreshOpenOrders();
+      setFeedback("Held bill deleted and recorded in audit log.");
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : "Failed to delete held bill.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSubmitAdjustment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!adjustOrder?.bill) return;
+    if (adjustReason.trim().length < 3) {
+      setFeedback("Please provide an adjustment reason (min 3 characters).");
+      return;
+    }
+    setBusy(true);
+    setFeedback(null);
+    try {
+      if (adjustMode === "REFUND") {
+        await apiRequest(`/api/v1/bills/${adjustOrder.bill.id}/refund`, {
+          method: "POST",
+          locale,
+          body: {
+            amountRupees: Number(refundAmount),
+            method: adjustMethod,
+            reason: adjustReason.trim(),
+            managerOverridePin: adjustPin.trim() || undefined,
+          },
+        });
+        setFeedback(`Refund of ${formatCurrency(Number(refundAmount), "en-IN")} processed cleanly.`);
+      } else {
+        const res = await apiRequest<{
+          settlementType: "EVEN_EXCHANGE" | "ADDITIONAL_PAYMENT" | "PARTIAL_REFUND";
+          settlementAmountRupees: number;
+        }>(`/api/v1/bills/${adjustOrder.bill.id}/replace-item`, {
+          method: "POST",
+          locale,
+          body: {
+            removedOrderItemId: replaceRemovedItemId,
+            replacementProductId: replaceNewProductId,
+            replacementQuantity: Number(replaceNewQty) || 1,
+            reason: adjustReason.trim(),
+            paymentMethod: adjustMethod,
+            managerOverridePin: adjustPin.trim() || undefined,
+            foodAlreadyPrepared: foodPrepared,
+          },
+        });
+        const msg =
+          res.settlementType === "ADDITIONAL_PAYMENT"
+            ? `Item replaced. Additional ${formatCurrency(res.settlementAmountRupees, "en-IN")} collected.`
+            : res.settlementType === "PARTIAL_REFUND"
+              ? `Item replaced. Balance refund of ${formatCurrency(res.settlementAmountRupees, "en-IN")} issued.`
+              : "Item replaced cleanly (even exchange, ₹0.00 balance).";
+        setFeedback(msg);
+      }
+      setAdjustOrder(null);
+      setAdjustDrawerOpen(false);
+      setAdjustReason("");
+      setAdjustPin("");
+      await refreshOpenOrders();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : "Post-billing adjustment failed.");
     } finally {
       setBusy(false);
     }
@@ -542,9 +774,17 @@ export default function PosPage() {
       }
       setCart(restored);
       setResumedOrderId(order.id);
+      setOrderType((order.orderType as "DINE_IN" | "TAKEAWAY" | "DELIVERY" | "PICKUP") ?? "DINE_IN");
+      if (order.table?.id) setSelectedTableId(order.table.id);
+      setActiveOrderMeta({
+        orderNumber: order.orderNumber,
+        createdAt: order.createdAt ?? new Date().toISOString(),
+        kotDispatchedAt: order.kots?.[0]?.firedAt ?? null,
+        dispatchedCount: order.kots?.length ?? 0,
+      });
       setOrdersDrawerOpen(false);
       await refreshOpenOrders();
-      setFeedback(`Resumed ${order.orderNumber}.`);
+      setFeedback(`Resumed ${order.orderNumber} (original KOT history preserved).`);
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : "Failed to resume order.");
     } finally {
@@ -624,6 +864,10 @@ export default function PosPage() {
 
   async function openPaymentFlow() {
     if (cart.length === 0) return;
+    if (discountError) {
+      setFeedback(discountError);
+      return;
+    }
     setFeedback(null);
 
     if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -637,7 +881,10 @@ export default function PosPage() {
       let targetOrderId = resumedOrderId;
 
       if (!targetOrderId) {
-        const orderRes = await apiRequest<{ order: { id: string } }>("/api/v1/orders", {
+        // CRITICAL: dispatchKot: false -> opening Payment NEVER sends items to kitchen before payment!
+        const orderRes = await apiRequest<{
+          order: { id: string; orderNumber: string; createdAt: string };
+        }>("/api/v1/orders", {
           method: "POST",
           locale,
           body: {
@@ -646,6 +893,7 @@ export default function PosPage() {
             tableId: orderType === "DINE_IN" && selectedTableId ? selectedTableId : undefined,
             idempotencyKey: generateUuidV7(),
             orderType,
+            dispatchKot: false,
             items: cart.map((l) => ({
               productId: l.product.id,
               quantity: l.quantity,
@@ -654,6 +902,13 @@ export default function PosPage() {
           },
         });
         targetOrderId = orderRes.order.id;
+        setResumedOrderId(targetOrderId);
+        setActiveOrderMeta({
+          orderNumber: orderRes.order.orderNumber,
+          createdAt: orderRes.order.createdAt,
+          kotDispatchedAt: null,
+          dispatchedCount: 0,
+        });
       }
 
       const billRes = await apiRequest<{
@@ -672,17 +927,19 @@ export default function PosPage() {
         method: "POST",
         locale,
         body: {
-          discountRupees: Number(discountRupees) || 0,
+          discountType,
+          discountRupees: discountType === "AMOUNT" ? Number(discountRupees) || 0 : undefined,
+          discountPercent: discountType === "PERCENT" ? Number(discountPercent) || 0 : undefined,
           discountReason: discountReason.trim() || undefined,
         },
       });
 
       setOfflineCheckoutRef(null);
-      setResumedOrderId(null);
       await refreshOpenOrders(outletId);
 
       setReceipt({
         billId: billRes.bill.id,
+        orderId: targetOrderId,
         invoiceNumber: billRes.bill.invoiceNumber,
         subtotalRupees: billRes.bill.subtotalRupees,
         discountRupees: billRes.bill.discountRupees,
@@ -812,10 +1069,21 @@ export default function PosPage() {
       setPayRef("");
 
       if (res.bill.status === "PAID") {
+        // Dispatch KOT once idempotently if items were not yet sent to kitchen before payment
+        if (receipt.orderId) {
+          await apiRequest(`/api/v1/orders/${receipt.orderId}/dispatch-kot`, {
+            method: "POST",
+            locale,
+          }).catch(() => {});
+        }
         setCart([]);
+        setResumedOrderId(null);
+        setActiveOrderMeta(null);
         setDiscountRupees("0");
+        setDiscountPercent("0");
         setDiscountReason("");
-        setFeedback(`Invoice ${receipt.invoiceNumber} settled cleanly.`);
+        await refreshOpenOrders();
+        setFeedback(`Invoice ${receipt.invoiceNumber} settled and sent to kitchen.`);
       } else if (verificationStatus === "PENDING_CONFIRMATION") {
         setFeedback(
           "Payment recorded as PENDING CONFIRMATION (unverified UPI/Card is never marked PAID).",
@@ -941,15 +1209,20 @@ export default function PosPage() {
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`h-2.5 w-2.5 rounded-full ${
-                      p.dietaryType === "VEG"
-                        ? "bg-green-600"
-                        : p.dietaryType === "EGG"
-                          ? "bg-amber-500"
-                          : "bg-red-600"
-                    }`}
-                  />
+                  {p.dietaryType !== "NOT_APPLICABLE" && (
+                    <span
+                      title={p.dietaryType}
+                      className={`h-2.5 w-2.5 rounded-full ${
+                        p.dietaryType === "VEG" ||
+                        p.dietaryType === "VEGAN" ||
+                        p.dietaryType === "JAIN"
+                          ? "bg-green-600"
+                          : p.dietaryType === "EGG"
+                            ? "bg-amber-500"
+                            : "bg-red-600"
+                      }`}
+                    />
+                  )}
                   {!p.isAvailable && (
                     <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">
                       {t("pos.outOfStock")}
@@ -1079,57 +1352,160 @@ export default function PosPage() {
           </div>
 
           <div className="space-y-2 border-t border-slate-200 pt-3 text-sm">
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                type="number"
-                min="0"
-                value={discountRupees}
-                onChange={(e) => setDiscountRupees(e.target.value)}
-                placeholder={`${t("pos.discount")} (₹)`}
-                className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
-              />
-              <input
-                value={discountReason}
-                onChange={(e) => setDiscountReason(e.target.value)}
-                placeholder={t("pos.discountReasonPlaceholder")}
-                className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
-              />
+            {activeOrderMeta && (
+              <div className="flex flex-wrap items-center justify-between gap-1 rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600">
+                <span>
+                  Order <strong>{activeOrderMeta.orderNumber}</strong> · Created{" "}
+                  {new Date(activeOrderMeta.createdAt).toLocaleTimeString("en-IN", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </span>
+                <span
+                  className={
+                    activeOrderMeta.kotDispatchedAt
+                      ? "font-semibold text-emerald-700"
+                      : "font-semibold text-amber-700"
+                  }
+                >
+                  {activeOrderMeta.kotDispatchedAt
+                    ? `KOT Sent ${new Date(activeOrderMeta.kotDispatchedAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}`
+                    : "KOT Not Dispatched Yet"}
+                </span>
+              </div>
+            )}
+
+            {/* 3A. Dual Discount Type (% or ₹) with Strict Validation */}
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5">
+                <div className="inline-flex rounded-lg border border-slate-300 bg-slate-50 p-0.5 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDiscountType("PERCENT");
+                      setDiscountRupees("0");
+                    }}
+                    className={`rounded-md px-2.5 py-1 ${
+                      discountType === "PERCENT"
+                        ? "bg-brand text-white"
+                        : "text-slate-600"
+                    }`}
+                  >
+                    %
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDiscountType("AMOUNT");
+                      setDiscountPercent("0");
+                    }}
+                    className={`rounded-md px-2.5 py-1 ${
+                      discountType === "AMOUNT"
+                        ? "bg-brand text-white"
+                        : "text-slate-600"
+                    }`}
+                  >
+                    ₹
+                  </button>
+                </div>
+
+                {discountType === "PERCENT" ? (
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.5"
+                    value={discountPercent}
+                    onChange={(e) => setDiscountPercent(e.target.value)}
+                    placeholder="Discount %"
+                    className="w-24 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                  />
+                ) : (
+                  <input
+                    type="number"
+                    min="0"
+                    value={discountRupees}
+                    onChange={(e) => setDiscountRupees(e.target.value)}
+                    placeholder={`${t("pos.discount")} (₹)`}
+                    className="w-24 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                  />
+                )}
+
+                <input
+                  value={discountReason}
+                  onChange={(e) => setDiscountReason(e.target.value)}
+                  placeholder={t("pos.discountReasonPlaceholder")}
+                  className="flex-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              {discountError && (
+                <div className="text-xs font-semibold text-red-600">{discountError}</div>
+              )}
             </div>
 
             <div className="flex justify-between text-slate-600">
               <span>{t("pos.subtotal")}</span>
-              <span>{formatCurrency(totals.subtotalRupees, locale)}</span>
+              <span>{formatCurrency(totals.rawSubtotalRupees, "en-IN")}</span>
             </div>
             {totals.discountRupees > 0 && (
               <div className="flex justify-between text-green-700">
-                <span>{t("pos.discount")}</span>
-                <span>-{formatCurrency(totals.discountRupees, locale)}</span>
+                <span>
+                  {t("pos.discount")}
+                  {discountType === "PERCENT" && Number(discountPercent) > 0
+                    ? ` (${discountPercent}%)`
+                    : ""}
+                </span>
+                <span>-{formatCurrency(totals.discountRupees, "en-IN")}</span>
               </div>
             )}
             <div className="flex justify-between text-slate-600">
               <span>{t("pos.tax")}</span>
-              <span>{formatCurrency(totals.taxTotalRupees, locale)}</span>
+              <span>{formatCurrency(totals.taxTotalRupees, "en-IN")}</span>
             </div>
             <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-bold text-slate-900">
               <span>{t("pos.grandTotal")}</span>
-              <span>{formatCurrency(totals.grandTotalRupees, locale)}</span>
+              <span>{formatCurrency(totals.grandTotalRupees, "en-IN")}</span>
             </div>
 
-            <div className="mt-2 grid grid-cols-3 gap-2">
+            {/* 3C. Explicit Separated Workflow: Send to Kitchen (KOT) | Hold | Pay */}
+            <div className="mt-2 grid grid-cols-2 gap-2">
               <button
                 type="button"
                 disabled={busy || cart.length === 0 || !isOnline}
-                title={!isOnline ? t("sync.requiresOnlineAction") : undefined}
-                onClick={handleHoldCurrentCart}
-                className="min-h-[48px] rounded-xl border border-slate-300 bg-white px-3 py-3 text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                title="Dispatch order items to Kitchen Display (KOT) without taking payment yet"
+                onClick={handleSendToKitchen}
+                className="min-h-[44px] rounded-xl border-2 border-slate-800 bg-white px-3 py-2 text-xs font-bold text-slate-900 hover:bg-slate-100 disabled:opacity-50"
               >
-                {t("pos.holdBill")} (F4)
+                Send to Kitchen (KOT)
               </button>
               <button
                 type="button"
-                disabled={busy || cart.length === 0}
+                disabled={busy || cart.length === 0 || !isOnline}
+                title={
+                  !isOnline
+                    ? t("sync.requiresOnlineAction")
+                    : "Park this bill on hold without dispatching duplicate KOTs"
+                }
+                onClick={handleHoldCurrentCart}
+                className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {orderType === "DINE_IN" ? `${t("pos.holdBill")} (F4)` : "Park Order (F4)"}
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                disabled={busy || !isOnline}
+                onClick={() => setAdjustDrawerOpen(true)}
+                className="min-h-[46px] rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+              >
+                Refund / Replace
+              </button>
+              <button
+                type="button"
+                disabled={busy || cart.length === 0 || Boolean(discountError)}
                 onClick={openPaymentFlow}
-                className="col-span-2 min-h-[48px] rounded-xl bg-brand px-4 py-3 text-sm font-bold text-white shadow-sm hover:bg-brand-hover disabled:opacity-50"
+                className="col-span-2 min-h-[46px] rounded-xl bg-brand px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-brand-hover disabled:opacity-50"
               >
                 {t("pos.collectPayment")} (F9)
               </button>
@@ -1327,64 +1703,420 @@ export default function PosPage() {
                 {t("pos.noOpenOrders")}
               </p>
             ) : (
-              <div className="mt-4 space-y-2.5">
-                {openOrders.map((ord) => (
-                  <div
-                    key={ord.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3 text-sm"
+              <div className="mt-4 space-y-3">
+                {/* 3B. Held Bills Search & Order Type Filter */}
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="search"
+                    value={heldSearch}
+                    onChange={(e) => setHeldSearch(e.target.value)}
+                    placeholder="Search order #, table, or item..."
+                    className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                  />
+                  <select
+                    value={heldTypeFilter}
+                    onChange={(e) => setHeldTypeFilter(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
                   >
-                    <label className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={mergeSelectedIds.includes(ord.id)}
-                        onChange={(e) =>
-                          setMergeSelectedIds((prev) =>
-                            e.target.checked
-                              ? [...prev, ord.id]
-                              : prev.filter((id) => id !== ord.id),
-                          )
-                        }
-                      />
-                      <div>
-                        <div className="font-semibold text-slate-900">
-                          {ord.orderNumber}{" "}
-                          <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
-                            {ord.status}
-                          </span>
+                    <option value="ALL">All Order Types</option>
+                    <option value="DINE_IN">Dine-In</option>
+                    <option value="TAKEAWAY">Takeaway</option>
+                    <option value="DELIVERY">Delivery</option>
+                    <option value="PICKUP">Pickup</option>
+                  </select>
+                </div>
+
+                {openOrders
+                  .filter((ord) => {
+                    if (heldTypeFilter !== "ALL" && ord.orderType !== heldTypeFilter) {
+                      return false;
+                    }
+                    if (!heldSearch.trim()) return true;
+                    const q = heldSearch.trim().toLowerCase();
+                    return (
+                      ord.orderNumber.toLowerCase().includes(q) ||
+                      (ord.table?.tableNumber.toLowerCase().includes(q) ?? false) ||
+                      ord.items.some((i) => i.productNameSnapshot.toLowerCase().includes(q))
+                    );
+                  })
+                  .map((ord) => {
+                    const ordAmountPaise = ord.items
+                      .filter((i) => i.status === "ACTIVE")
+                      .reduce((s, i) => s + (i.lineTotalPaise ?? i.unitPricePaise * i.quantity), 0);
+                    return (
+                      <div
+                        key={ord.id}
+                        className="space-y-2 rounded-xl border border-slate-200 p-3 text-sm"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <label className="flex items-start gap-2">
+                            <input
+                              type="checkbox"
+                              className="mt-1"
+                              checked={mergeSelectedIds.includes(ord.id)}
+                              onChange={(e) =>
+                                setMergeSelectedIds((prev) =>
+                                  e.target.checked
+                                    ? [...prev, ord.id]
+                                    : prev.filter((id) => id !== ord.id),
+                                )
+                              }
+                            />
+                            <div>
+                              <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-900">
+                                <span>{ord.orderNumber}</span>
+                                <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                                  {ord.status}
+                                </span>
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
+                                  {ord.orderType === "DINE_IN" && ord.table
+                                    ? `Table ${ord.table.tableNumber}`
+                                    : ord.orderType.replace("_", " ")}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 text-xs text-slate-500">
+                                {formatCurrency(paiseToRupees(ordAmountPaise), "en-IN")} ·{" "}
+                                {ord.items.filter((i) => i.status === "ACTIVE").length} item(s)
+                                {ord.createdAt && (
+                                  <>
+                                    {" "}
+                                    · Held{" "}
+                                    {new Date(ord.createdAt).toLocaleTimeString("en-IN", {
+                                      hour: "2-digit",
+                                      minute: "2-digit",
+                                    })}
+                                  </>
+                                )}
+                              </div>
+                              <div className="mt-1 text-[11px] text-slate-600">
+                                {ord.items
+                                  .filter((i) => i.status === "ACTIVE")
+                                  .map((i) => `${i.quantity}× ${i.productNameSnapshot}`)
+                                  .join(", ")}
+                              </div>
+                            </div>
+                          </label>
+
+                          <div className="flex flex-wrap gap-1.5">
+                            {ord.items.length >= 2 && (
+                              <button
+                                type="button"
+                                disabled={!isOnline}
+                                title={!isOnline ? t("sync.requiresOnlineAction") : undefined}
+                                onClick={() => {
+                                  setSplitTargetOrder(ord);
+                                  setSplitItemIds([]);
+                                }}
+                                className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold text-slate-700 disabled:opacity-50"
+                              >
+                                {t("pos.splitBill")}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={!isOnline}
+                              title={!isOnline ? t("sync.requiresOnlineAction") : undefined}
+                              onClick={() => handleResumeOrder(ord)}
+                              className="rounded-lg bg-brand px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-50"
+                            >
+                              {t("pos.resumeOrder")}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!isOnline}
+                              onClick={() => {
+                                setDeletingOrderId(ord.id);
+                                setDeleteReason("");
+                              }}
+                              className="rounded-lg border border-red-200 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                            >
+                              Delete
+                            </button>
+                          </div>
                         </div>
-                        <div className="text-xs text-slate-500">
-                          {ord.orderType} · {ord.items.length} items
+
+                        {deletingOrderId === ord.id && (
+                          <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-2">
+                            <input
+                              required
+                              value={deleteReason}
+                              onChange={(e) => setDeleteReason(e.target.value)}
+                              placeholder="Mandatory reason for deleting held bill..."
+                              className="flex-1 rounded-lg border border-red-300 px-2.5 py-1 text-xs"
+                            />
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleDeleteHeldOrder(ord.id)}
+                              className="rounded-lg bg-red-600 px-3 py-1 text-xs font-bold text-white"
+                            >
+                              Confirm Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeletingOrderId(null)}
+                              className="text-xs text-slate-500"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 3D. Post-Billing Refund & Item Replacement Modal */}
+      {adjustDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  Post-Billing Refund & Item Replacement
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Issue full/partial refunds or swap an unavailable item with automatic balance settlement & inventory reconciliation.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setAdjustDrawerOpen(false);
+                  setAdjustOrder(null);
+                }}
+                className="rounded-lg px-2 py-1 text-sm text-slate-500 hover:bg-slate-100"
+              >
+                ✕
+              </button>
+            </div>
+
+            {!adjustOrder ? (
+              <div className="mt-4 space-y-2">
+                {recentBilledOrders.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-slate-500">
+                    No recent finalized bills found for this outlet.
+                  </p>
+                ) : (
+                  recentBilledOrders.map((ord) => (
+                    <div
+                      key={ord.id}
+                      className="flex items-center justify-between rounded-xl border border-slate-200 p-3 text-xs"
+                    >
+                      <div>
+                        <div className="font-bold text-slate-900">
+                          {ord.bill?.invoiceNumber} ({ord.orderNumber})
+                        </div>
+                        <div className="text-slate-500">
+                          {formatCurrency(
+                            paiseToRupees(ord.bill?.grandTotalPaise ?? 0),
+                            "en-IN",
+                          )}{" "}
+                          · {ord.bill?.status}
                         </div>
                       </div>
-                    </label>
-                    <div className="flex gap-1.5">
-                      {ord.items.length >= 2 && (
-                        <button
-                          type="button"
-                          disabled={!isOnline}
-                          title={!isOnline ? t("sync.requiresOnlineAction") : undefined}
-                          onClick={() => {
-                            setSplitTargetOrder(ord);
-                            setSplitItemIds([]);
-                          }}
-                          className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold text-slate-700 disabled:opacity-50"
-                        >
-                          {t("pos.splitBill")}
-                        </button>
-                      )}
                       <button
                         type="button"
-                        disabled={!isOnline}
-                        title={!isOnline ? t("sync.requiresOnlineAction") : undefined}
-                        onClick={() => handleResumeOrder(ord)}
-                        className="rounded-lg bg-brand px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-50"
+                        onClick={() => {
+                          setAdjustOrder(ord);
+                          setRefundAmount(
+                            paiseToRupees(ord.bill?.grandTotalPaise ?? 0).toFixed(2),
+                          );
+                          const firstActive = ord.items.find((i) => i.status === "ACTIVE");
+                          if (firstActive) setReplaceRemovedItemId(firstActive.id);
+                          const firstAvail = catalog?.products.find((p) => p.isAvailable);
+                          if (firstAvail) setReplaceNewProductId(firstAvail.id);
+                        }}
+                        className="rounded-lg bg-brand px-3 py-1.5 font-bold text-white"
                       >
-                        {t("pos.resumeOrder")}
+                        Select Bill
                       </button>
                     </div>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
+            ) : (
+              <form onSubmit={handleSubmitAdjustment} className="mt-4 space-y-3 text-xs">
+                <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2">
+                  <span className="font-bold text-slate-900">
+                    {adjustOrder.bill?.invoiceNumber}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setAdjustOrder(null)}
+                    className="font-semibold text-brand hover:underline"
+                  >
+                    Change Bill
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAdjustMode("REPLACE")}
+                    className={`rounded-lg py-2 font-bold ${
+                      adjustMode === "REPLACE"
+                        ? "bg-brand text-white"
+                        : "border border-slate-300 text-slate-700"
+                    }`}
+                  >
+                    Replace Item
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdjustMode("REFUND")}
+                    className={`rounded-lg py-2 font-bold ${
+                      adjustMode === "REFUND"
+                        ? "bg-brand text-white"
+                        : "border border-slate-300 text-slate-700"
+                    }`}
+                  >
+                    Full / Partial Refund
+                  </button>
+                </div>
+
+                {adjustMode === "REPLACE" ? (
+                  <>
+                    <div>
+                      <label className="block font-semibold text-slate-700">
+                        Item to Remove
+                      </label>
+                      <select
+                        value={replaceRemovedItemId}
+                        onChange={(e) => setReplaceRemovedItemId(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                      >
+                        {adjustOrder.items
+                          .filter((i) => i.status === "ACTIVE")
+                          .map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.quantity}× {item.productNameSnapshot} (
+                              {formatCurrency(
+                                paiseToRupees(item.unitPricePaise * item.quantity),
+                                "en-IN",
+                              )}
+                              )
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="col-span-2">
+                        <label className="block font-semibold text-slate-700">
+                          Replacement Item
+                        </label>
+                        <select
+                          value={replaceNewProductId}
+                          onChange={(e) => setReplaceNewProductId(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                        >
+                          {(catalog?.products ?? [])
+                            .filter((p) => p.isAvailable)
+                            .map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.nameI18n[locale] ?? p.nameI18n["en-IN"]} (
+                                {formatCurrency(p.effectivePriceRupees, "en-IN")})
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700">Qty</label>
+                        <input
+                          type="number"
+                          min="1"
+                          required
+                          value={replaceNewQty}
+                          onChange={(e) => setReplaceNewQty(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                        />
+                      </div>
+                    </div>
+                    <label className="flex items-center gap-2 text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={foodPrepared}
+                        onChange={(e) => setFoodPrepared(e.target.checked)}
+                      />
+                      Original item already prepared (log as wastage instead of returning to stock)
+                    </label>
+                  </>
+                ) : (
+                  <div>
+                    <label className="block font-semibold text-slate-700">
+                      Refund Amount (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      required
+                      value={refundAmount}
+                      onChange={(e) => setRefundAmount(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                    />
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-semibold text-slate-700">
+                      Settlement Method
+                    </label>
+                    <select
+                      value={adjustMethod}
+                      onChange={(e) =>
+                        setAdjustMethod(e.target.value as "CASH" | "UPI" | "CARD")
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                    >
+                      <option value="CASH">CASH</option>
+                      <option value="UPI">UPI</option>
+                      <option value="CARD">CARD</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700">
+                      Manager PIN (if required)
+                    </label>
+                    <input
+                      type="password"
+                      value={adjustPin}
+                      onChange={(e) => setAdjustPin(e.target.value)}
+                      placeholder="4–6 digit PIN"
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700">
+                    Mandatory Reason
+                  </label>
+                  <input
+                    required
+                    minLength={3}
+                    value={adjustReason}
+                    onChange={(e) => setAdjustReason(e.target.value)}
+                    placeholder="e.g., Item became unavailable, customer chose replacement"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="min-h-[42px] w-full rounded-xl bg-brand px-4 py-2 font-bold text-white hover:bg-brand-hover disabled:opacity-50"
+                >
+                  {adjustMode === "REPLACE"
+                    ? "Confirm Item Replacement & Reconcile"
+                    : "Confirm Refund"}
+                </button>
+              </form>
             )}
           </div>
         </div>

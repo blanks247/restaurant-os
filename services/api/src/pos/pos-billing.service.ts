@@ -26,11 +26,14 @@ import { AuditLogService } from "../security/audit-log.service";
 import { verifySecret } from "../security/password.util";
 import { RateLimiterService } from "../security/rate-limiter.service";
 import type {
+  AddOrderItemsDto,
+  CancelOrderDto,
   CapturePaymentDto,
   CreateOrderDto,
   FinalizeBillDto,
   MergeOrdersDto,
   RefundBillDto,
+  ReplaceBillItemDto,
   SplitOrderDto,
   VoidBillDto,
 } from "./pos.dto";
@@ -219,7 +222,7 @@ export class PosBillingService {
         if (override && !override.isAvailable) {
           throw new ConflictException({
             code: "PRODUCT_OUT_OF_STOCK",
-            message: `Product is currently marked Out of Stock (86'd).`,
+            message: `Product is currently marked Out of Stock.`,
           });
         }
 
@@ -254,37 +257,41 @@ export class PosBillingService {
       }
 
       // Route items by Kitchen Station -> 1 persistent idempotent KOT per station
-      const itemsByStation = new Map<string | null, typeof createdItems>();
-      for (const ci of createdItems) {
-        const prod = productById.get(ci.productId);
-        const stId = prod?.kitchenStationId ?? null;
-        const list = itemsByStation.get(stId) ?? [];
-        list.push(ci);
-        itemsByStation.set(stId, list);
-      }
+      // Only dispatch immediately when dispatchKot !== false (decouples Payment/Hold from KOT!)
+      const shouldDispatchKot = dto.dispatchKot !== false;
+      if (shouldDispatchKot) {
+        const itemsByStation = new Map<string | null, typeof createdItems>();
+        for (const ci of createdItems) {
+          const prod = productById.get(ci.productId);
+          const stId = prod?.kitchenStationId ?? null;
+          const list = itemsByStation.get(stId) ?? [];
+          list.push(ci);
+          itemsByStation.set(stId, list);
+        }
 
-      let stationIdx = 1;
-      for (const [stationId, stItems] of itemsByStation.entries()) {
-        const suffixPart = itemsByStation.size > 1 ? `-S${stationIdx++}` : "";
-        await tx.kot.create({
-          data: {
-            tenantId: user.tenantId,
-            outletId: dto.outletId,
-            orderId: order.id,
-            stationId,
-            kotNumber: `KOT-${orderNumber.slice(-6)}${suffixPart}`,
-            idempotencyKey: `kot:${order.id}:${stationId ?? "default"}`,
-            status: "NEW",
-            itemsSnapshot: stItems.map((ci) => ({
-              orderItemId: ci.id,
-              productId: ci.productId,
-              name: ci.productNameSnapshot,
-              quantity: ci.quantity,
-              notes: ci.kitchenNotes,
+        let stationIdx = 1;
+        for (const [stationId, stItems] of itemsByStation.entries()) {
+          const suffixPart = itemsByStation.size > 1 ? `-S${stationIdx++}` : "";
+          await tx.kot.create({
+            data: {
+              tenantId: user.tenantId,
+              outletId: dto.outletId,
+              orderId: order.id,
+              stationId,
+              kotNumber: `KOT-${orderNumber.slice(-6)}${suffixPart}`,
+              idempotencyKey: `kot:${order.id}:${stationId ?? "default"}`,
               status: "NEW",
-            })),
-          },
-        });
+              itemsSnapshot: stItems.map((ci) => ({
+                orderItemId: ci.id,
+                productId: ci.productId,
+                name: ci.productNameSnapshot,
+                quantity: ci.quantity,
+                notes: ci.kitchenNotes,
+                status: "NEW",
+              })),
+            },
+          });
+        }
       }
 
       if (dto.tableId) {
@@ -368,7 +375,12 @@ export class PosBillingService {
     dto: FinalizeBillDto,
     ipAddress?: string,
   ) {
-    const discountPaise = rupeesToPaise(dto.discountRupees ?? 0);
+    if ((dto.discountRupees ?? 0) < 0 || (dto.discountPercent ?? 0) < 0) {
+      throw new BadRequestException("Discount values cannot be negative.");
+    }
+    if ((dto.discountPercent ?? 0) > 100) {
+      throw new BadRequestException("Percentage discount cannot exceed 100%.");
+    }
 
     const finalized = await withTenantContext(this.prisma, user.tenantId, async (tx) => {
       const order = await tx.order.findFirst({
@@ -403,8 +415,20 @@ export class PosBillingService {
         0,
       );
 
+      // Support both PERCENT (%) and fixed AMOUNT (₹) discounts with exact integer-paise rounding
+      let discountPaise = 0;
+      if (dto.discountType === "PERCENT" || (dto.discountPercent !== undefined && dto.discountPercent > 0)) {
+        const pct = dto.discountPercent ?? 0;
+        if (pct < 0 || pct > 100) {
+          throw new BadRequestException("Percentage discount must be between 0% and 100%.");
+        }
+        discountPaise = Math.round((rawSubtotalPaise * pct) / 100);
+      } else {
+        discountPaise = rupeesToPaise(dto.discountRupees ?? 0);
+      }
+
       if (discountPaise > rawSubtotalPaise) {
-        throw new BadRequestException("Discount cannot exceed subtotal.");
+        throw new BadRequestException("Discount cannot exceed eligible bill subtotal.");
       }
 
       let discountActorId: string | null = null;
@@ -1090,17 +1114,531 @@ export class PosBillingService {
     return merged;
   }
 
+  /**
+   * Appends new items to an existing OPEN/HELD order without duplicating the order or resending old KOTs.
+   */
+  async addOrderItems(
+    user: AuthenticatedTenantUser,
+    orderId: string,
+    dto: AddOrderItemsDto,
+    ipAddress?: string,
+  ) {
+    const updated = await withTenantContext(this.prisma, user.tenantId, async (tx) => {
+      const order = await tx.order.findFirst({
+        where: { id: orderId },
+        include: { bill: true },
+      });
+      if (!order) throw new NotFoundException("Order not found.");
+      this.assertOutletAccess(user, order.outletId);
+      if (order.bill) {
+        throw new ConflictException("Cannot add items to an already finalized bill.");
+      }
+      if (order.status !== "OPEN" && order.status !== "HELD") {
+        throw new ConflictException(`Cannot add items to an order in status ${order.status}.`);
+      }
+
+      const productIds = Array.from(new Set(dto.items.map((i) => i.productId)));
+      const products = await tx.product.findMany({
+        where: { id: { in: productIds }, deletedAt: null },
+        include: {
+          taxGroup: true,
+          outletOverrides: { where: { outletId: order.outletId } },
+        },
+      });
+      const productById = new Map(products.map((p) => [p.id, p]));
+
+      for (const itemInput of dto.items) {
+        const product = productById.get(itemInput.productId);
+        if (!product) {
+          throw new NotFoundException(`Product ${itemInput.productId} not found.`);
+        }
+        const override = product.outletOverrides[0];
+        if (override && !override.isAvailable) {
+          throw new ConflictException({
+            code: "PRODUCT_OUT_OF_STOCK",
+            message: "Product is currently marked Out of Stock.",
+          });
+        }
+        const unitPricePaise = override?.priceOverridePaise ?? product.basePricePaise;
+        const grossLinePaise = unitPricePaise * itemInput.quantity;
+        const components =
+          (product.taxGroup?.components as unknown as TaxComponentInput[]) ?? [];
+        const taxCalc = calculateGst({
+          amountRupees: paiseToRupees(grossLinePaise),
+          isTaxInclusive: product.taxGroup?.isInclusive ?? false,
+          components,
+        });
+        const nameMap = product.nameI18n as Record<string, string>;
+        const snapshotName = nameMap["en-IN"] ?? Object.values(nameMap)[0] ?? "Item";
+
+        await tx.orderItem.create({
+          data: {
+            tenantId: user.tenantId,
+            orderId: order.id,
+            productId: product.id,
+            variantId: itemInput.variantId ?? null,
+            productNameSnapshot: snapshotName,
+            quantity: itemInput.quantity,
+            unitPricePaise,
+            taxPaise: taxCalc.taxTotalPaise,
+            lineTotalPaise: taxCalc.grossTotalPaise,
+            kitchenNotes: itemInput.kitchenNotes?.trim() ?? null,
+          },
+        });
+      }
+
+      return tx.order.findFirstOrThrow({
+        where: { id: order.id },
+        include: { items: true, kots: true, table: true },
+      });
+    });
+
+    await this.auditLog.record({
+      tenantId: user.tenantId,
+      outletId: updated.outletId,
+      actorUserId: user.userId,
+      action: "ORDER_ITEMS_ADDED",
+      entityType: "order",
+      entityId: orderId,
+      afterState: { addedCount: dto.items.length },
+      ipAddress,
+    });
+
+    return updated;
+  }
+
+  /**
+   * Explicitly dispatches KOTs ONLY for active order items that have NOT yet been sent to the kitchen.
+   * Guarantees zero duplicate KOTs on resume, retry, or payment completion.
+   */
+  async dispatchKotForOrder(
+    user: AuthenticatedTenantUser,
+    orderId: string,
+    ipAddress?: string,
+  ) {
+    const dispatched = await withTenantContext(this.prisma, user.tenantId, async (tx) => {
+      const order = await tx.order.findFirst({
+        where: { id: orderId },
+        include: {
+          items: { where: { status: "ACTIVE" } },
+          kots: true,
+        },
+      });
+      if (!order) throw new NotFoundException("Order not found.");
+      this.assertOutletAccess(user, order.outletId);
+
+      // Collect orderItemIds already present in non-cancelled KOT snapshots
+      const alreadyDispatchedItemIds = new Set<string>();
+      for (const kot of order.kots) {
+        if (kot.status === "CANCELLED") continue;
+        const snap = Array.isArray(kot.itemsSnapshot)
+          ? (kot.itemsSnapshot as Array<{ orderItemId?: string }>)
+          : [];
+        for (const s of snap) {
+          if (s.orderItemId) alreadyDispatchedItemIds.add(s.orderItemId);
+        }
+      }
+
+      const pendingItems = order.items.filter(
+        (item) => !alreadyDispatchedItemIds.has(item.id),
+      );
+
+      if (pendingItems.length === 0) {
+        return {
+          outletId: order.outletId,
+          orderId: order.id,
+          dispatchedKots: [],
+          alreadyDispatched: true,
+        };
+      }
+
+      const productIds = Array.from(new Set(pendingItems.map((i) => i.productId)));
+      const products = await tx.product.findMany({
+        where: { id: { in: productIds } },
+        select: { id: true, kitchenStationId: true },
+      });
+      const stationByProduct = new Map(products.map((p) => [p.id, p.kitchenStationId]));
+
+      const itemsByStation = new Map<string | null, typeof pendingItems>();
+      for (const ci of pendingItems) {
+        const stId = stationByProduct.get(ci.productId) ?? null;
+        const list = itemsByStation.get(stId) ?? [];
+        list.push(ci);
+        itemsByStation.set(stId, list);
+      }
+
+      const batchNum = order.kots.length + 1;
+      const createdKots = [];
+      let stationIdx = 1;
+      for (const [stationId, stItems] of itemsByStation.entries()) {
+        const suffixPart = itemsByStation.size > 1 ? `-S${stationIdx++}` : "";
+        const itemKeyPart = stItems.map((i) => i.id.slice(0, 6)).sort().join(",");
+        const kot = await tx.kot.create({
+          data: {
+            tenantId: user.tenantId,
+            outletId: order.outletId,
+            orderId: order.id,
+            stationId,
+            kotNumber: `KOT-${order.orderNumber.slice(-6)}-B${batchNum}${suffixPart}`,
+            idempotencyKey: `kot:${order.id}:${stationId ?? "default"}:${itemKeyPart}`,
+            status: "NEW",
+            itemsSnapshot: stItems.map((ci) => ({
+              orderItemId: ci.id,
+              productId: ci.productId,
+              name: ci.productNameSnapshot,
+              quantity: ci.quantity,
+              notes: ci.kitchenNotes,
+              status: "NEW",
+            })),
+          },
+          include: {
+            station: { select: { id: true, name: true, code: true } },
+            order: {
+              select: {
+                id: true,
+                orderNumber: true,
+                orderType: true,
+                table: { select: { tableNumber: true, sectionName: true } },
+              },
+            },
+          },
+        });
+        createdKots.push(kot);
+      }
+
+      return {
+        outletId: order.outletId,
+        orderId: order.id,
+        dispatchedKots: createdKots,
+        alreadyDispatched: false,
+      };
+    });
+
+    for (const kot of dispatched.dispatchedKots) {
+      this.kitchenGateway?.emitKotCreated(
+        user.tenantId,
+        dispatched.outletId,
+        kot.stationId,
+        kot,
+      );
+    }
+
+    if (dispatched.dispatchedKots.length > 0) {
+      await this.auditLog.record({
+        tenantId: user.tenantId,
+        outletId: dispatched.outletId,
+        actorUserId: user.userId,
+        action: "KOT_DISPATCHED",
+        entityType: "order",
+        entityId: orderId,
+        afterState: {
+          kotCount: dispatched.dispatchedKots.length,
+          kotNumbers: dispatched.dispatchedKots.map((k) => k.kotNumber),
+        },
+        ipAddress,
+      });
+    }
+
+    return dispatched;
+  }
+
+  /**
+   * Cancels an unfinalized OPEN/HELD order with mandatory reason and immutable audit record.
+   * Never deletes finalized bills.
+   */
+  async cancelOrder(
+    user: AuthenticatedTenantUser,
+    orderId: string,
+    dto: CancelOrderDto,
+    ipAddress?: string,
+  ) {
+    const reason = dto.reason.trim();
+    if (reason.length < 3) {
+      throw new BadRequestException("A deletion/cancellation reason (min 3 characters) is required.");
+    }
+
+    const cancelled = await withTenantContext(this.prisma, user.tenantId, async (tx) => {
+      const order = await tx.order.findFirst({
+        where: { id: orderId },
+        include: { bill: true },
+      });
+      if (!order) throw new NotFoundException("Order not found.");
+      this.assertOutletAccess(user, order.outletId);
+
+      if (order.bill) {
+        throw new ConflictException({
+          code: "CANNOT_DELETE_FINALIZED_ORDER",
+          message: "Cannot delete an order that already has a finalized bill. Use Void or Refund.",
+        });
+      }
+
+      const updated = await tx.order.update({
+        where: { id: orderId },
+        data: {
+          status: "CANCELLED",
+          notes: `Cancelled: ${reason}`,
+        },
+      });
+
+      await tx.kot.updateMany({
+        where: { orderId, status: { notIn: ["SERVED", "CANCELLED"] } },
+        data: { status: "CANCELLED" },
+      });
+
+      if (order.tableId) {
+        await tx.diningTable.updateMany({
+          where: { id: order.tableId },
+          data: { status: "AVAILABLE" },
+        });
+      }
+
+      return updated;
+    });
+
+    await this.auditLog.record({
+      tenantId: user.tenantId,
+      outletId: cancelled.outletId,
+      actorUserId: user.userId,
+      action: "HELD_ORDER_DELETED",
+      entityType: "order",
+      entityId: orderId,
+      afterState: { orderNumber: cancelled.orderNumber, reason },
+      ipAddress,
+    });
+
+    return cancelled;
+  }
+
+  /**
+   * Post-billing item replacement with automatic financial delta reconciliation
+   * (additional payment if replacement costs more, partial refund if it costs less)
+   * and recipe stock adjustment.
+   */
+  async replaceBillItem(
+    user: AuthenticatedTenantUser,
+    billId: string,
+    dto: ReplaceBillItemDto,
+    ipAddress?: string,
+  ) {
+    const result = await withTenantContext(this.prisma, user.tenantId, async (tx) => {
+      const bill = await tx.bill.findFirst({
+        where: { id: billId },
+        include: {
+          order: { include: { items: true } },
+          payments: true,
+          refunds: true,
+        },
+      });
+      if (!bill) throw new NotFoundException("Bill not found.");
+      this.assertOutletAccess(user, bill.outletId);
+
+      if (bill.status === "VOIDED" || bill.status === "REFUNDED") {
+        throw new ConflictException("Cannot replace items on a voided or fully refunded bill.");
+      }
+
+      let approverId = user.userId;
+      if (!user.permissions.includes(PERMISSIONS.POS_BILL_VOID)) {
+        if (!dto.managerOverridePin) {
+          throw new ForbiddenException({
+            code: "MANAGER_PIN_REQUIRED_FOR_REPLACEMENT",
+            message: "Manager PIN override required to replace an item on a finalized bill.",
+          });
+        }
+        approverId = await this.verifyManagerOverridePin(
+          tx,
+          user.tenantId,
+          bill.outletId,
+          dto.managerOverridePin,
+        );
+      }
+
+      const removedItem = bill.order.items.find(
+        (i) => i.id === dto.removedOrderItemId && i.status === "ACTIVE",
+      );
+      if (!removedItem) {
+        throw new NotFoundException("Original active order item not found on this bill.");
+      }
+
+      const replacementProd = await tx.product.findFirst({
+        where: { id: dto.replacementProductId, deletedAt: null },
+        include: {
+          taxGroup: true,
+          outletOverrides: { where: { outletId: bill.outletId } },
+        },
+      });
+      if (!replacementProd) {
+        throw new NotFoundException("Replacement product not found.");
+      }
+
+      const override = replacementProd.outletOverrides[0];
+      if (override && !override.isAvailable) {
+        throw new ConflictException("Replacement product is currently Out of Stock.");
+      }
+
+      const replUnitPricePaise = override?.priceOverridePaise ?? replacementProd.basePricePaise;
+      const replGrossPaise = replUnitPricePaise * dto.replacementQuantity;
+      const components =
+        (replacementProd.taxGroup?.components as unknown as TaxComponentInput[]) ?? [];
+      const replTax = calculateGst({
+        amountRupees: paiseToRupees(replGrossPaise),
+        isTaxInclusive: replacementProd.taxGroup?.isInclusive ?? false,
+        components,
+      });
+
+      const oldTotalPaise = removedItem.lineTotalPaise;
+      const newTotalPaise = replTax.grossTotalPaise;
+      const deltaPaise = newTotalPaise - oldTotalPaise;
+
+      // Mark old item CANCELLED (immutable audit trail) and create replacement item
+      await tx.orderItem.update({
+        where: { id: removedItem.id },
+        data: { status: "CANCELLED" },
+      });
+
+      const nameMap = replacementProd.nameI18n as Record<string, string>;
+      const replName = nameMap["en-IN"] ?? Object.values(nameMap)[0] ?? "Replacement";
+
+      const newOrderItem = await tx.orderItem.create({
+        data: {
+          tenantId: user.tenantId,
+          orderId: bill.orderId,
+          productId: replacementProd.id,
+          productNameSnapshot: replName,
+          quantity: dto.replacementQuantity,
+          unitPricePaise: replUnitPricePaise,
+          taxPaise: replTax.taxTotalPaise,
+          lineTotalPaise: newTotalPaise,
+          kitchenNotes: `Replaced ${removedItem.productNameSnapshot}: ${dto.reason.trim()}`,
+        },
+      });
+
+      let settlementType: "EVEN_EXCHANGE" | "ADDITIONAL_PAYMENT" | "PARTIAL_REFUND" =
+        "EVEN_EXCHANGE";
+      let settlementAmountPaise = 0;
+
+      if (deltaPaise > 0) {
+        settlementType = "ADDITIONAL_PAYMENT";
+        settlementAmountPaise = deltaPaise;
+        await tx.payment.create({
+          data: {
+            tenantId: user.tenantId,
+            outletId: bill.outletId,
+            billId: bill.id,
+            shiftId: bill.order.shiftId ?? null,
+            method: dto.paymentMethod,
+            verificationStatus: "MANUAL_CONFIRMED",
+            amountPaise: deltaPaise,
+            amount: paiseToRupees(deltaPaise),
+            referenceNumber: `REPLACEMENT:${newOrderItem.id.slice(0, 8)}`,
+            idempotencyKey: `repl-pay:${bill.id}:${removedItem.id}:${newOrderItem.id}`,
+          },
+        });
+      } else if (deltaPaise < 0) {
+        settlementType = "PARTIAL_REFUND";
+        settlementAmountPaise = Math.abs(deltaPaise);
+        await tx.refund.create({
+          data: {
+            tenantId: user.tenantId,
+            outletId: bill.outletId,
+            billId: bill.id,
+            amountPaise: settlementAmountPaise,
+            amount: paiseToRupees(settlementAmountPaise),
+            method: dto.paymentMethod,
+            reason: `Item replacement (${removedItem.productNameSnapshot} → ${replName}): ${dto.reason.trim()}`,
+            processedBy: user.userId,
+            approvedBy: approverId,
+          },
+        });
+      }
+
+      // Inventory reconciliation: reverse removed item (or log prepared wastage) & deduct replacement item
+      if (this.recipesService) {
+        await this.recipesService.reverseForVoidedBillInTx(tx, {
+          tenantId: user.tenantId,
+          outletId: bill.outletId,
+          billId: bill.id,
+          foodAlreadyPrepared: dto.foodAlreadyPrepared ?? false,
+          reason: `Item replaced: ${dto.reason.trim()}`,
+          actorUserId: approverId,
+        });
+        await this.recipesService.deductForBillInTx(tx, {
+          tenantId: user.tenantId,
+          outletId: bill.outletId,
+          billId: `${bill.id}:repl-add:${newOrderItem.id}`,
+          orderType: bill.order.orderType,
+          items: [
+            {
+              productId: replacementProd.id,
+              quantity: dto.replacementQuantity,
+            },
+          ],
+          actorUserId: approverId,
+        });
+      }
+
+      return {
+        billId: bill.id,
+        outletId: bill.outletId,
+        removedItem: {
+          id: removedItem.id,
+          name: removedItem.productNameSnapshot,
+          totalRupees: paiseToRupees(oldTotalPaise),
+        },
+        replacementItem: {
+          id: newOrderItem.id,
+          name: replName,
+          quantity: dto.replacementQuantity,
+          totalRupees: paiseToRupees(newTotalPaise),
+        },
+        settlementType,
+        settlementAmountRupees: paiseToRupees(settlementAmountPaise),
+        approvedBy: approverId,
+      };
+    });
+
+    await this.auditLog.record({
+      tenantId: user.tenantId,
+      outletId: result.outletId,
+      actorUserId: user.userId,
+      action: "BILL_ITEM_REPLACED",
+      entityType: "bill",
+      entityId: billId,
+      afterState: {
+        removedItem: result.removedItem,
+        replacementItem: result.replacementItem,
+        settlementType: result.settlementType,
+        settlementAmountRupees: result.settlementAmountRupees,
+        reason: dto.reason.trim(),
+        approvedBy: result.approvedBy,
+      },
+      ipAddress,
+    });
+
+    return result;
+  }
+
   async listRecentOrders(user: AuthenticatedTenantUser, outletId: string) {
     this.assertOutletAccess(user, outletId);
     return withTenantContext(this.prisma, user.tenantId, (tx) =>
       tx.order.findMany({
         where: { outletId },
         include: {
+          table: { select: { id: true, tableNumber: true, sectionName: true } },
           items: true,
+          kots: {
+            select: {
+              id: true,
+              kotNumber: true,
+              status: true,
+              firedAt: true,
+              itemsSnapshot: true,
+            },
+            orderBy: { firedAt: "asc" },
+          },
           bill: { include: { payments: true, refunds: true } },
         },
         orderBy: { createdAt: "desc" },
-        take: 30,
+        take: 40,
       }),
     );
   }

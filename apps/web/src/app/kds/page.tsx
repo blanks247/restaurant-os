@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
 import { generateUuidV7 } from "@restaurant-os/offline";
 import { AppShell } from "@/components/app-shell";
@@ -47,7 +47,11 @@ interface MenuItem {
   id: string;
   nameI18n: Record<string, string>;
   isAvailable: boolean;
+  availabilityStatus?: string;
+  unavailabilityReason?: string | null;
 }
+
+type QueueTab = "ALL" | "DINE_IN" | "TAKEAWAY" | "DELIVERY";
 
 function formatElapsed(firedAtIso: string, nowMs: number): { label: string; mins: number } {
   const diffSec = Math.max(0, Math.floor((nowMs - new Date(firedAtIso).getTime()) / 1000));
@@ -59,15 +63,21 @@ function formatElapsed(firedAtIso: string, nowMs: number): { label: string; mins
   };
 }
 
+function formatClockTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
+}
+
 export default function KdsPage() {
   const { t, locale } = useLocale();
   const [kots, setKots] = useState<KotRecord[]>([]);
   const [stations, setStations] = useState<Station[]>([]);
   const [selectedStation, setSelectedStation] = useState<string>("ALL");
+  const [queueTab, setQueueTab] = useState<QueueTab>("ALL");
   const [wsConnected, setWsConnected] = useState(false);
-  const [darkKds, setDarkKds] = useState(false);
   const [nowMs, setNowMs] = useState(Date.now());
-  const [drawer86Open, setDrawer86Open] = useState(false);
+  const [availabilityOpen, setAvailabilityOpen] = useState(false);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
   const seenEventsRef = useRef<Set<string>>(new Set());
@@ -84,7 +94,7 @@ export default function KdsPage() {
       );
       setKots(res.kots);
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : "Failed to load KDS orders.");
+      setMsg(err instanceof Error ? err.message : "Failed to load kitchen orders.");
     }
   }
 
@@ -105,7 +115,6 @@ export default function KdsPage() {
     }
   }
 
-  // Live 1-second timer tick for preparation durations & delayed alerts
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
@@ -116,7 +125,6 @@ export default function KdsPage() {
     fetchKotsFromServer();
   }, [selectedStation]);
 
-  // Real-time WebSocket connection with automatic reconnection + 10s HTTP polling fallback
   useEffect(() => {
     let socket: Socket | null = null;
     let pollTimer: number | null = null;
@@ -138,7 +146,6 @@ export default function KdsPage() {
 
       socket.on("connect", () => {
         setWsConnected(true);
-        // Full PostgreSQL state recovery on every connect/reconnect (zero lost orders)
         fetchKotsFromServer();
       });
 
@@ -147,17 +154,11 @@ export default function KdsPage() {
       });
 
       const handleKotEvent = (envelope: { eventId?: string; kot?: KotRecord }) => {
-        if (envelope.eventId && seenEventsRef.current.has(envelope.eventId)) {
-          return;
-        }
-        if (envelope.eventId) {
-          seenEventsRef.current.add(envelope.eventId);
-        }
+        if (envelope.eventId && seenEventsRef.current.has(envelope.eventId)) return;
+        if (envelope.eventId) seenEventsRef.current.add(envelope.eventId);
         const incoming = envelope.kot;
         if (!incoming) return;
-        if (selectedStation !== "ALL" && incoming.stationId !== selectedStation) {
-          return;
-        }
+        if (selectedStation !== "ALL" && incoming.stationId !== selectedStation) return;
         setKots((prev) => {
           if (incoming.status === "SERVED" || incoming.status === "CANCELLED") {
             return prev.filter((k) => k.id !== incoming.id);
@@ -181,9 +182,7 @@ export default function KdsPage() {
         (payload: { productId: string; isAvailable: boolean }) => {
           setMenuItems((prev) =>
             prev.map((m) =>
-              m.id === payload.productId
-                ? { ...m, isAvailable: payload.isAvailable }
-                : m,
+              m.id === payload.productId ? { ...m, isAvailable: payload.isAvailable } : m,
             ),
           );
         },
@@ -192,11 +191,8 @@ export default function KdsPage() {
 
     connectSocket();
 
-    // HTTP polling fallback every 10s when WebSocket is disconnected
     pollTimer = window.setInterval(() => {
-      if (!socket?.connected) {
-        fetchKotsFromServer();
-      }
+      if (!socket?.connected) fetchKotsFromServer();
     }, 10_000);
 
     return () => {
@@ -213,10 +209,7 @@ export default function KdsPage() {
       await apiRequest(`/api/v1/kitchen/kots/${kot.id}/status`, {
         method: "PATCH",
         locale,
-        body: {
-          status: nextStatus,
-          idempotencyKey: generateUuidV7(),
-        },
+        body: { status: nextStatus, idempotencyKey: generateUuidV7() },
       });
       await fetchKotsFromServer();
     } catch (err) {
@@ -242,11 +235,7 @@ export default function KdsPage() {
     try {
       await apiRequest(
         `/api/v1/kitchen/kots/${kot.id}/items/${item.orderItemId}/status`,
-        {
-          method: "PATCH",
-          locale,
-          body: { status: nextStatus },
-        },
+        { method: "PATCH", locale, body: { status: nextStatus } },
       );
       await fetchKotsFromServer();
     } catch (err) {
@@ -254,290 +243,446 @@ export default function KdsPage() {
     }
   }
 
-  async function handleToggle86d(item: MenuItem) {
+  async function handleToggleAvailability(item: MenuItem) {
     const outletId = await ensureActiveOutletId();
     if (!outletId) return;
+    const nextAvailable = !item.isAvailable;
     try {
       await apiRequest(
         `/api/v1/outlets/${outletId}/products/${item.id}/availability`,
         {
           method: "PATCH",
           locale,
-          body: { isAvailable: !item.isAvailable },
+          body: {
+            isAvailable: nextAvailable,
+            availabilityStatus: nextAvailable ? "AVAILABLE" : "OUT_OF_STOCK",
+          },
         },
       );
-      setMenuItems((prev) =>
-        prev.map((m) =>
-          m.id === item.id ? { ...m, isAvailable: !item.isAvailable } : m,
-        ),
-      );
+      await loadStationsAndMenu();
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : "86'd toggle failed.");
+      setMsg(err instanceof Error ? err.message : "Availability update failed.");
     }
   }
 
-  function getNextAction(
-    status: KotRecord["status"],
-  ): { status: "ACCEPTED" | "PREPARING" | "READY" | "SERVED"; label: string } | null {
-    if (status === "NEW" || status === "QUEUED") {
-      return { status: "ACCEPTED", label: t("kds.acceptOrder") };
+  // Categorize active KOTs into Dine-In (table-wise), Takeaway, and Delivery queues
+  const categorized = useMemo(() => {
+    const dineIn: KotRecord[] = [];
+    const takeaway: KotRecord[] = [];
+    const delivery: KotRecord[] = [];
+    for (const k of kots) {
+      const type = k.order?.orderType ?? "DINE_IN";
+      if (type === "DINE_IN") dineIn.push(k);
+      else if (type === "DELIVERY") delivery.push(k);
+      else takeaway.push(k); // TAKEAWAY + PICKUP
     }
-    if (status === "ACCEPTED") {
-      return { status: "PREPARING", label: t("kds.startPreparing") };
+    // Group Dine-In orders by Table Number for effortless kitchen identification
+    const dineInByTable = new Map<string, KotRecord[]>();
+    for (const k of dineIn) {
+      const tableKey = k.order?.table
+        ? `Table ${k.order.table.tableNumber}${k.order.table.sectionName ? ` (${k.order.table.sectionName})` : ""}`
+        : "Unassigned Table";
+      const list = dineInByTable.get(tableKey) ?? [];
+      list.push(k);
+      dineInByTable.set(tableKey, list);
     }
-    if (status === "PREPARING") {
-      return { status: "READY", label: t("kds.markReady") };
-    }
-    if (status === "READY") {
-      return { status: "SERVED", label: t("kds.markServed") };
-    }
-    return null;
+    return { dineIn, dineInByTable, takeaway, delivery };
+  }, [kots]);
+
+  function renderKotCard(kot: KotRecord) {
+    const elapsed = formatElapsed(kot.firedAt, nowMs);
+    const isDelayed = elapsed.mins >= 15;
+    const isUrgent = kot.priority > 0;
+    const orderType = kot.order?.orderType ?? "DINE_IN";
+
+    const nextAction: {
+      label: string;
+      status: "ACCEPTED" | "PREPARING" | "READY" | "SERVED";
+      btnClass: string;
+    } =
+      kot.status === "NEW" || kot.status === "QUEUED"
+        ? {
+            label: t("kds.acceptOrder"),
+            status: "ACCEPTED",
+            btnClass: "bg-blue-600 hover:bg-blue-700 text-white",
+          }
+        : kot.status === "ACCEPTED"
+          ? {
+              label: t("kds.startPreparing"),
+              status: "PREPARING",
+              btnClass: "bg-amber-600 hover:bg-amber-700 text-white",
+            }
+          : kot.status === "PREPARING"
+            ? {
+                label: t("kds.markReady"),
+                status: "READY",
+                btnClass: "bg-emerald-600 hover:bg-emerald-700 text-white",
+              }
+            : {
+                label: t("kds.markServed"),
+                status: "SERVED",
+                btnClass: "bg-slate-800 hover:bg-slate-900 text-white",
+              };
+
+    return (
+      <article
+        key={kot.id}
+        className={`flex flex-col justify-between rounded-xl border-2 bg-white p-4 shadow-sm transition-shadow hover:shadow-md ${
+          isDelayed
+            ? "border-red-500"
+            : isUrgent
+              ? "border-amber-500"
+              : kot.status === "READY"
+                ? "border-emerald-500"
+                : "border-slate-200"
+        }`}
+      >
+        <div>
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-base font-extrabold text-slate-900">
+                  {kot.order?.orderNumber ?? kot.kotNumber}
+                </span>
+                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600">
+                  {kot.kotNumber}
+                </span>
+                {isUrgent && (
+                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-800">
+                    PRIORITY
+                  </span>
+                )}
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                <span className="font-semibold text-slate-700">
+                  {orderType === "DINE_IN" && kot.order?.table
+                    ? `Table ${kot.order.table.tableNumber}`
+                    : orderType.replace("_", " ")}
+                </span>
+                <span>·</span>
+                <span>Received {formatClockTime(kot.firedAt)}</span>
+                {kot.station && (
+                  <>
+                    <span>·</span>
+                    <span>{kot.station.name}</span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="text-right">
+              <div
+                className={`rounded-lg px-2 py-1 font-mono text-xs font-bold ${
+                  isDelayed
+                    ? "bg-red-100 text-red-700"
+                    : "bg-slate-100 text-slate-800"
+                }`}
+              >
+                ⏱ {elapsed.label}
+              </div>
+              <span className="mt-1 inline-block rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-brand">
+                {kot.status}
+              </span>
+            </div>
+          </div>
+
+          <ul className="mt-3 divide-y divide-slate-100 border-t border-slate-100 pt-2">
+            {(kot.itemsSnapshot ?? []).map((item) => (
+              <li key={item.orderItemId} className="py-2">
+                <button
+                  type="button"
+                  onClick={() => toggleItemReady(kot, item)}
+                  className="flex w-full items-start justify-between gap-2 text-left"
+                >
+                  <div>
+                    <span
+                      className={`text-sm font-semibold ${
+                        item.status === "READY"
+                          ? "text-emerald-600 line-through"
+                          : "text-slate-900"
+                      }`}
+                    >
+                      {item.quantity}× {item.name}
+                    </span>
+                    {item.notes && (
+                      <div className="mt-0.5 rounded bg-amber-50 px-2 py-0.5 text-xs text-amber-800">
+                        Note: {item.notes}
+                      </div>
+                    )}
+                  </div>
+                  <span
+                    className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                      item.status === "READY"
+                        ? "bg-emerald-50 text-emerald-700"
+                        : "bg-slate-100 text-slate-600"
+                    }`}
+                  >
+                    {item.status === "READY" ? "READY" : "PREP"}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="mt-3 flex items-center gap-2 border-t border-slate-100 pt-3">
+          <button
+            type="button"
+            onClick={() => advanceKotStatus(kot, nextAction.status)}
+            className={`min-h-[40px] flex-1 rounded-lg px-3 py-2 text-xs font-bold transition-colors ${nextAction.btnClass}`}
+          >
+            {nextAction.label}
+          </button>
+          <button
+            type="button"
+            onClick={() => togglePriority(kot)}
+            title="Toggle Priority Rush"
+            className="min-h-[40px] rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+          >
+            {isUrgent ? "Normal" : "Rush"}
+          </button>
+        </div>
+      </article>
+    );
   }
 
   return (
     <AppShell>
-      <div
-        className={`space-y-4 rounded-2xl p-4 transition-colors ${
-          darkKds ? "bg-slate-950 text-white" : "bg-transparent text-slate-900"
-        }`}
-      >
-        {/* Top KDS Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="space-y-5">
+        {/* Header & Controls */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div>
+            <h1 className="text-2xl font-bold text-slate-900">{t("nav.kds")}</h1>
+            <p className="text-xs text-slate-500">
+              Live kitchen order queues organized by Dine-In tables, Takeaway, and Delivery.
+            </p>
+          </div>
+
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-bold">{t("nav.kds")}</h1>
             <span
               className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
                 wsConnected
-                  ? "bg-green-100 text-green-800"
-                  : "bg-amber-100 text-amber-900"
+                  ? "bg-emerald-50 text-emerald-700"
+                  : "bg-amber-50 text-amber-800"
               }`}
             >
               <span
                 className={`h-2 w-2 rounded-full ${
-                  wsConnected ? "bg-green-600" : "bg-amber-600"
+                  wsConnected ? "bg-emerald-600" : "bg-amber-500"
                 }`}
               />
               {wsConnected ? t("kds.wsLive") : t("kds.pollingFallback")}
             </span>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+            {stations.length > 0 && (
+              <select
+                value={selectedStation}
+                onChange={(e) => setSelectedStation(e.target.value)}
+                aria-label="Filter Kitchen Station"
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold"
+              >
+                <option value="ALL">All Kitchen Stations</option>
+                {stations.map((st) => (
+                  <option key={st.id} value={st.id}>
+                    {st.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
             <button
               type="button"
-              onClick={() => setDrawer86Open(true)}
-              className="min-h-[40px] rounded-lg border border-red-300 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100"
+              onClick={() => setAvailabilityOpen((v) => !v)}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
             >
-              {t("kds.toggle86d")}
-            </button>
-            <button
-              type="button"
-              onClick={() => setDarkKds((d) => !d)}
-              className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800"
-            >
-              {darkKds ? t("kds.lightMode") : t("kds.darkMode")}
+              Item Availability ({menuItems.filter((m) => !m.isAvailable).length} Out of Stock)
             </button>
           </div>
         </div>
 
-        {/* Station Filter Pills */}
-        <div className="flex gap-2 overflow-x-auto pb-1">
-          <button
-            type="button"
-            onClick={() => setSelectedStation("ALL")}
-            className={`min-h-[40px] shrink-0 rounded-full px-4 py-1.5 text-xs font-bold ${
-              selectedStation === "ALL"
-                ? "bg-brand text-white"
-                : "border border-slate-300 bg-white text-slate-800"
-            }`}
-          >
-            {t("kds.allStations")}
-          </button>
-          {stations.map((st) => (
+        {/* Category Queue Tabs */}
+        <div className="flex flex-wrap gap-2">
+          {(
+            [
+              ["ALL", `All Queues (${kots.length})`],
+              ["DINE_IN", `Dine-In (${categorized.dineIn.length})`],
+              ["TAKEAWAY", `Takeaway & Pickup (${categorized.takeaway.length})`],
+              ["DELIVERY", `Delivery (${categorized.delivery.length})`],
+            ] as const
+          ).map(([id, label]) => (
             <button
-              key={st.id}
+              key={id}
               type="button"
-              onClick={() => setSelectedStation(st.id)}
-              className={`min-h-[40px] shrink-0 rounded-full px-4 py-1.5 text-xs font-bold ${
-                selectedStation === st.id
-                  ? "bg-brand text-white"
-                  : "border border-slate-300 bg-white text-slate-800"
+              onClick={() => setQueueTab(id)}
+              className={`rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
+                queueTab === id
+                  ? "bg-brand text-white shadow-sm"
+                  : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
               }`}
             >
-              {st.name}
+              {label}
             </button>
           ))}
         </div>
 
         {msg && (
-          <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
             {msg}
           </div>
         )}
 
-        {/* Active KOT Grid */}
-        {kots.length === 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-500">
-            {t("kds.noActiveKots")}
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {kots.map((kot) => {
-              const { label: elapsed, mins } = formatElapsed(kot.firedAt, nowMs);
-              const isDelayed = mins >= 15;
-              const isWarn = mins >= 10 && mins < 15;
-              const headerBg = isDelayed
-                ? "bg-red-600 text-white"
-                : isWarn
-                  ? "bg-amber-500 text-slate-950"
-                  : kot.status === "READY"
-                    ? "bg-green-600 text-white"
-                    : "bg-slate-900 text-white";
-
-              const nextAction = getNextAction(kot.status);
-              const items = Array.isArray(kot.itemsSnapshot) ? kot.itemsSnapshot : [];
-
-              return (
-                <article
-                  key={kot.id}
-                  className={`flex flex-col overflow-hidden rounded-2xl border shadow-sm ${
-                    darkKds
-                      ? "border-slate-700 bg-slate-900 text-white"
-                      : "border-slate-200 bg-white text-slate-900"
-                  }`}
-                >
-                  <div className={`flex items-center justify-between px-4 py-3 ${headerBg}`}>
-                    <div>
-                      <div className="flex items-center gap-2 text-sm font-bold">
-                        <span>{kot.kotNumber}</span>
-                        {kot.priority > 0 && (
-                          <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-black text-red-700">
-                            {t("kds.rushPriority")}
-                          </span>
-                        )}
-                        {isDelayed && (
-                          <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-black text-red-700">
-                            {t("kds.delayedAlert")}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs opacity-90">
-                        {kot.order?.orderType}
-                        {kot.order?.table ? ` · ${kot.order.table.tableNumber}` : ""}
-                        {kot.station ? ` · ${kot.station.name}` : ""}
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <div className="font-mono text-lg font-black">{elapsed}</div>
-                      <button
-                        type="button"
-                        onClick={() => togglePriority(kot)}
-                        className="text-[10px] underline opacity-90"
-                      >
-                        {kot.priority > 0 ? "Normal" : t("kds.rushPriority")}
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Item-Level Partial Completion List */}
-                  <div className="flex-1 divide-y divide-slate-200/60 px-4 py-2">
-                    {items.map((item) => (
-                      <button
-                        key={item.orderItemId ?? item.name}
-                        type="button"
-                        onClick={() => toggleItemReady(kot, item)}
-                        className="flex w-full items-center justify-between gap-2 py-2.5 text-left"
-                      >
-                        <div>
-                          <div
-                            className={`text-base font-bold ${
-                              item.status === "READY"
-                                ? "text-green-600 line-through"
-                                : item.status === "CANCELLED"
-                                  ? "text-red-600 line-through"
-                                  : ""
-                            }`}
-                          >
-                            {item.quantity}× {item.name}
-                          </div>
-                          {item.notes && (
-                            <div className="text-xs font-semibold text-amber-600">
-                              • {item.notes}
-                            </div>
-                          )}
-                        </div>
-                        <span
-                          className={`rounded-md px-2 py-1 text-xs font-bold ${
-                            item.status === "READY"
-                              ? "bg-green-100 text-green-800"
-                              : "bg-slate-100 text-slate-700"
-                          }`}
-                        >
-                          {item.status === "READY" ? "✓" : item.status}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-
-                  {nextAction && (
-                    <div className="p-3">
-                      <button
-                        type="button"
-                        onClick={() => advanceKotStatus(kot, nextAction.status)}
-                        className="min-h-[52px] w-full rounded-xl bg-brand px-4 py-3 text-base font-bold text-white shadow-sm hover:bg-brand-hover"
-                      >
-                        {nextAction.label}
-                      </button>
-                    </div>
-                  )}
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* 86'd Quick Toggle Drawer */}
-      {drawer86Open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-          <div className="max-h-[85vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <h3 className="text-lg font-bold text-slate-900">
-                {t("kds.toggle86d")}
-              </h3>
+        {/* Item Availability Drawer (replaces confusing 86'd jargon) */}
+        {availabilityOpen && (
+          <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  Kitchen Item Availability
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Mark items Out of Stock or restore Availability immediately across all POS terminals.
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => setDrawer86Open(false)}
-                className="rounded-lg px-2 py-1 text-sm text-slate-500 hover:bg-slate-100"
+                onClick={() => setAvailabilityOpen(false)}
+                className="text-xs font-semibold text-slate-500 hover:text-slate-800"
               >
-                ✕
+                Close
               </button>
             </div>
-            <div className="mt-4 divide-y divide-slate-100">
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {menuItems.map((item) => (
                 <div
                   key={item.id}
-                  className="flex items-center justify-between gap-2 py-2.5 text-sm"
+                  className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs"
                 >
-                  <span className="font-medium text-slate-900">
-                    {item.nameI18n[locale] ?? item.nameI18n["en-IN"]}
-                  </span>
+                  <div>
+                    <div className="font-semibold text-slate-900">
+                      {item.nameI18n[locale] ?? item.nameI18n["en-IN"]}
+                    </div>
+                    {item.unavailabilityReason && (
+                      <div className="text-[11px] text-amber-700">
+                        {item.unavailabilityReason}
+                      </div>
+                    )}
+                  </div>
                   <button
                     type="button"
-                    onClick={() => handleToggle86d(item)}
-                    className={`min-h-[38px] rounded-lg px-3 py-1 text-xs font-bold ${
+                    onClick={() => handleToggleAvailability(item)}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${
                       item.isAvailable
-                        ? "bg-green-50 text-green-700"
-                        : "bg-red-100 text-red-700"
+                        ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                        : "bg-red-50 text-red-700 hover:bg-red-100"
                     }`}
                   >
-                    {item.isAvailable ? t("menu.available") : t("menu.unavailable")}
+                    {item.isAvailable ? "Available" : "Out of Stock"}
                   </button>
                 </div>
               ))}
             </div>
+          </section>
+        )}
+
+        {/* 3-Queue Split View or Focused Queue View */}
+        {kots.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
+            <p className="text-base font-semibold text-slate-700">
+              {t("kds.noActiveKots")}
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              New Dine-In, Takeaway, and Delivery orders will appear here automatically in real time.
+            </p>
           </div>
-        </div>
-      )}
+        ) : (
+          <div
+            className={`grid gap-6 ${
+              queueTab === "ALL" ? "lg:grid-cols-3" : "grid-cols-1"
+            }`}
+          >
+            {/* DINE-IN COLUMN (Table-wise grouped) */}
+            {(queueTab === "ALL" || queueTab === "DINE_IN") && (
+              <section className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                  <h2 className="text-sm font-extrabold uppercase tracking-wide text-slate-900">
+                    🍽️ Dine-In (Table-Wise)
+                  </h2>
+                  <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-xs font-bold text-brand">
+                    {categorized.dineIn.length}
+                  </span>
+                </div>
+                {categorized.dineIn.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-slate-500">
+                    No active dine-in orders.
+                  </p>
+                ) : (
+                  Array.from(categorized.dineInByTable.entries()).map(
+                    ([tableLabel, tableKots]) => (
+                      <div key={tableLabel} className="space-y-2.5">
+                        <div className="flex items-center justify-between rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-slate-800 shadow-sm">
+                          <span>{tableLabel}</span>
+                          <span className="text-slate-500">
+                            {tableKots.length} ticket(s)
+                          </span>
+                        </div>
+                        <div className="space-y-3">
+                          {tableKots.map((k) => renderKotCard(k))}
+                        </div>
+                      </div>
+                    ),
+                  )
+                )}
+              </section>
+            )}
+
+            {/* TAKEAWAY QUEUE */}
+            {(queueTab === "ALL" || queueTab === "TAKEAWAY") && (
+              <section className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                  <h2 className="text-sm font-extrabold uppercase tracking-wide text-slate-900">
+                    🛍️ Takeaway & Pickup Queue
+                  </h2>
+                  <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-bold text-blue-700">
+                    {categorized.takeaway.length}
+                  </span>
+                </div>
+                {categorized.takeaway.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-slate-500">
+                    No active takeaway orders.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {categorized.takeaway.map((k) => renderKotCard(k))}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* DELIVERY QUEUE */}
+            {(queueTab === "ALL" || queueTab === "DELIVERY") && (
+              <section className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                  <h2 className="text-sm font-extrabold uppercase tracking-wide text-slate-900">
+                    🛵 Delivery Queue
+                  </h2>
+                  <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-700">
+                    {categorized.delivery.length}
+                  </span>
+                </div>
+                {categorized.delivery.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-slate-500">
+                    No active delivery orders.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {categorized.delivery.map((k) => renderKotCard(k))}
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
+        )}
+      </div>
     </AppShell>
   );
 }

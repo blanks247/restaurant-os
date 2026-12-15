@@ -388,6 +388,9 @@ enum DietaryType {
   VEG
   NON_VEG
   EGG
+  VEGAN
+  JAIN
+  NOT_APPLICABLE
 }
 
 enum TableStatus {
@@ -671,6 +674,7 @@ model OutletProductOverride {
   priceOverridePaise Int?     @map("price_override_paise")
   priceOverride      Decimal? @map("price_override") @db.Decimal(12, 2)
   isAvailable        Boolean  @default(true) @map("is_available")
+  availabilityStatus String   @default("AVAILABLE") @map("availability_status")
   updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   outlet  Outlet  @relation(fields: [tenantId, outletId], references: [tenantId, id], onDelete: Cascade)
@@ -2256,8 +2260,9 @@ model StaffShiftRoster {
   shiftDate DateTime @map("shift_date") @db.Date
   startTime String   @map("start_time")
   endTime   String   @map("end_time")
-  roleLabel String   @map("role_label")
-  notes     String?
+  roleLabel   String   @map("role_label")
+  isWeeklyOff Boolean  @default(false) @map("is_weekly_off")
+  notes       String?
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   tenant Tenant @relation(fields: [tenantId], references: [id])
@@ -2303,6 +2308,8 @@ model MenuSchedule {
   validTo      DateTime?        @map("valid_to") @db.Timestamptz(6)
   discountBps  Int              @default(0) @map("discount_bps")
   productIds   String[]         @default([]) @map("product_ids")
+  categoryIds  String[]         @default([]) @map("category_ids")
+  orderTypes   String[]         @default(["DINE_IN", "TAKEAWAY", "DELIVERY"]) @map("order_types")
   isActive     Boolean          @default(true) @map("is_active")
   createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)

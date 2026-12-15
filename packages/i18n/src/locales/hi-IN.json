@@ -59,7 +59,7 @@
     "priceRupees": "कीमत (₹)",
     "dietaryType": "प्रकार",
     "available": "उपलब्ध",
-    "unavailable": "स्टॉक समाप्त (86'd)",
+    "unavailable": "स्टॉक समाप्त",
     "noProducts": "अभी कोई मेनू आइटम नहीं है। पहला आइटम जोड़ें या सेटअप से सैंपल डेटा इम्पोर्ट करें।"
   },
   "operations": {
@@ -130,7 +130,7 @@
     "delayedAlert": "विलंबित",
     "wsLive": "लाइव वेबसॉकेट",
     "pollingFallback": "पोलिंग मोड",
-    "toggle86d": "86'd स्टॉक",
+    "toggle86d": "आइटम उपलब्धता",
     "noActiveKots": "अभी कोई सक्रिय किचन ऑर्डर नहीं है।",
     "darkMode": "डार्क KDS",
     "lightMode": "लाइट KDS"
