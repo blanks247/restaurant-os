@@ -1,7 +1,7 @@
 import "reflect-metadata";
-import { BadRequestException, ConflictException } from "@nestjs/common";
+import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { PrismaClient } from "@restaurant-os/database";
+import { PrismaClient, withTenantContext } from "@restaurant-os/database";
 import { generateUuidV7 } from "@restaurant-os/offline";
 import type { AuthenticatedTenantUser } from "@restaurant-os/types";
 import { AuthService } from "../auth/auth.service";
@@ -36,12 +36,18 @@ describe("Live PostgreSQL 16: Phase 13 End-User UX & Functional Refinement Suite
   let staffOpsService!: StaffOpsService;
 
   let owner!: AuthenticatedTenantUser;
+  let tenantBOwner!: AuthenticatedTenantUser;
   let outletId = "";
   let catId = "";
   let burgerId = "";
+  let burgerEqualId = "";
   let drinkId = "";
   let premiumDishId = "";
   let tableId = "";
+  let createdOrderIdForIsolation = "";
+  let createdBillIdForIsolation = "";
+  let createdScheduleIdForIsolation = "";
+  let createdRosterIdForIsolation = "";
 
   beforeAll(async () => {
     process.env.JWT_ACCESS_SECRET =
@@ -78,17 +84,32 @@ describe("Live PostgreSQL 16: Phase 13 End-User UX & Functional Refinement Suite
     owner = reg.user;
     outletId = owner.allowedOutletIds[0];
 
+    const regB = await authService.register({
+      restaurantName: `Other Tenant Bistro ${suffix}`,
+      ownerName: "Tenant B Owner",
+      email: `ownerb.${suffix}@otherbistro.test`,
+      password: "OwnerBPassword@2026!",
+      preferredLocale: "en-IN",
+    });
+    tenantBOwner = regB.user;
+
     const cat = await menuService.createCategory(owner, {
       nameI18n: { "en-IN": "Main Menu" },
       sortOrder: 1,
     });
     catId = cat.id;
 
-    // 6A: Dietary classifications including NON_VEG, NOT_APPLICABLE, VEGAN
+    // 6A: Dietary classifications including NON_VEG, NOT_APPLICABLE, VEGAN, JAIN
     const burger = await menuService.createProduct(owner, {
       categoryId: catId,
       nameI18n: { "en-IN": "Classic Burger" },
       dietaryType: "NON_VEG",
+      basePriceRupees: 200,
+    });
+    const burgerEqual = await menuService.createProduct(owner, {
+      categoryId: catId,
+      nameI18n: { "en-IN": "Jain Paneer Burger" },
+      dietaryType: "JAIN",
       basePriceRupees: 200,
     });
     const drink = await menuService.createProduct(owner, {
@@ -104,6 +125,7 @@ describe("Live PostgreSQL 16: Phase 13 End-User UX & Functional Refinement Suite
       basePriceRupees: 350,
     });
     burgerId = burger.id;
+    burgerEqualId = burgerEqual.id;
     drinkId = drink.id;
     premiumDishId = premium.id;
 
@@ -131,6 +153,7 @@ describe("Live PostgreSQL 16: Phase 13 End-User UX & Functional Refinement Suite
       items: [{ productId: drinkId, quantity: 1 }],
     });
     expect(created.order.kots.length).toBe(0);
+    createdOrderIdForIsolation = created.order.id;
 
     // Holding & resuming must NOT create KOTs
     await billingService.setHoldStatus(owner, created.order.id, true);
@@ -205,6 +228,16 @@ describe("Live PostgreSQL 16: Phase 13 End-User UX & Functional Refinement Suite
     });
     expect(finalized.bill.discountRupees).toBe(20);
     expect(finalized.bill.grandTotalRupees).toBe(180);
+    createdBillIdForIsolation = finalized.bill.id;
+
+    // Simulate payment cancellation + retry: re-calling finalizeBill is idempotent & does not duplicate bill or KOT
+    const finalizedRetry = await billingService.finalizeBill(owner, ord.order.id, {
+      discountType: "PERCENT",
+      discountPercent: 10,
+      discountReason: "Loyalty 10%",
+    });
+    expect(finalizedRetry.idempotentReplay).toBe(true);
+    expect(finalizedRetry.bill.id).toBe(finalized.bill.id);
 
     await billingService.capturePayment(owner, finalized.bill.id, {
       idempotencyKey: generateUuidV7(),
@@ -213,13 +246,24 @@ describe("Live PostgreSQL 16: Phase 13 End-User UX & Functional Refinement Suite
       shiftId: shift.id,
     });
 
-    // Replace ₹200 burger with ₹350 pasta -> ADDITIONAL_PAYMENT of ₹150
+    // Replace ₹200 burger with equal-priced ₹200 Jain Paneer Burger -> EVEN_EXCHANGE (₹0 delta)
     const origItemId = ord.order.items[0].id;
-    const higherRepl = await billingService.replaceBillItem(owner, finalized.bill.id, {
+    const equalRepl = await billingService.replaceBillItem(owner, finalized.bill.id, {
       removedOrderItemId: origItemId,
+      replacementProductId: burgerEqualId,
+      replacementQuantity: 1,
+      reason: "Customer requested Jain option at same price",
+      paymentMethod: "CASH",
+    });
+    expect(equalRepl.settlementType).toBe("EVEN_EXCHANGE");
+    expect(equalRepl.settlementAmountRupees).toBe(0);
+
+    // Replace ₹200 Jain burger with ₹350 pasta -> ADDITIONAL_PAYMENT of ₹150
+    const higherRepl = await billingService.replaceBillItem(owner, finalized.bill.id, {
+      removedOrderItemId: equalRepl.replacementItem.id,
       replacementProductId: premiumDishId,
       replacementQuantity: 1,
-      reason: "Burger unavailable, customer upgraded to pasta",
+      reason: "Customer upgraded to pasta",
       paymentMethod: "CASH",
     });
     expect(higherRepl.settlementType).toBe("ADDITIONAL_PAYMENT");
@@ -286,6 +330,51 @@ describe("Live PostgreSQL 16: Phase 13 End-User UX & Functional Refinement Suite
     const prodsRestocked = await menuService.listProducts(owner, outletId);
     expect(prodsRestocked.find((p) => p.id === burgerId)!.isAvailable).toBe(true);
 
+    // Manual override (TEMPORARILY_UNAVAILABLE) overrides sufficient recipe stock; manual restore restores it
+    await menuService.toggleOutletAvailability(owner, outletId, burgerId, {
+      isAvailable: false,
+      availabilityStatus: "TEMPORARILY_UNAVAILABLE",
+    });
+    const prodsManualOff = await menuService.listProducts(owner, outletId);
+    const burgerManualOff = prodsManualOff.find((p) => p.id === burgerId)!;
+    expect(burgerManualOff.isAvailable).toBe(false);
+    expect(burgerManualOff.availabilityStatus).toBe("TEMPORARILY_UNAVAILABLE");
+    expect(burgerManualOff.unavailabilityReason).toBe("Temporarily Unavailable");
+
+    await menuService.toggleOutletAvailability(owner, outletId, burgerId, {
+      isAvailable: true,
+      availabilityStatus: "AVAILABLE",
+    });
+    const prodsManualRestored = await menuService.listProducts(owner, outletId);
+    expect(prodsManualRestored.find((p) => p.id === burgerId)!.isAvailable).toBe(true);
+
+    // Inventory consistency: sell 1 Burger (10 -> 9 buns), replace with Drink (foodAlreadyPrepared: false -> back to 10 buns)
+    const invOrd = await billingService.createOrder(owner, {
+      outletId,
+      orderType: "TAKEAWAY",
+      idempotencyKey: generateUuidV7(),
+      dispatchKot: false,
+      items: [{ productId: burgerId, quantity: 1 }],
+    });
+    const invBill = await billingService.finalizeBill(owner, invOrd.order.id, {});
+    const afterSaleBal = await withTenantContext(prisma, owner.tenantId, (tx) =>
+      tx.outletStockBalance.findFirst({ where: { outletId, itemId: bun.id } }),
+    );
+    expect(afterSaleBal?.onHandMicro).toBe(9000n);
+
+    await billingService.replaceBillItem(owner, invBill.bill.id, {
+      removedOrderItemId: invOrd.order.items[0].id,
+      replacementProductId: drinkId,
+      replacementQuantity: 1,
+      reason: "Customer changed mind before preparation",
+      paymentMethod: "CASH",
+      foodAlreadyPrepared: false,
+    });
+    const afterReplBal = await withTenantContext(prisma, owner.tenantId, (tx) =>
+      tx.outletStockBalance.findFirst({ where: { outletId, itemId: bun.id } }),
+    );
+    expect(afterReplBal?.onHandMicro).toBe(10000n);
+
     // Menu Schedule create + edit (PATCH) with orderTypes & categoryIds
     const createdSched = (await schedulesService.createSchedule(owner, {
       outletId,
@@ -297,6 +386,7 @@ describe("Live PostgreSQL 16: Phase 13 End-User UX & Functional Refinement Suite
       orderTypes: ["DINE_IN", "TAKEAWAY"],
       categoryIds: [catId],
     })) as { schedule: { id: string } };
+    createdScheduleIdForIsolation = createdSched.schedule.id;
 
     const updatedSched = (await schedulesService.updateSchedule(
       owner,
@@ -361,6 +451,7 @@ describe("Live PostgreSQL 16: Phase 13 End-User UX & Functional Refinement Suite
       endTime: "17:00",
       roleLabel: "Cashier",
     })) as { roster: { id: string } };
+    createdRosterIdForIsolation = ros.roster.id;
 
     await expect(
       staffOpsService.createShiftRoster(owner, {
@@ -378,6 +469,43 @@ describe("Live PostgreSQL 16: Phase 13 End-User UX & Functional Refinement Suite
     })) as { roster: { isWeeklyOff: boolean; roleLabel: string } };
     expect(updatedRos.roster.isWeeklyOff).toBe(true);
     expect(updatedRos.roster.roleLabel).toBe("Weekly OFF");
+
+    // 5. Cross-tenant isolation verification on ALL newly modified Phase 13 APIs
+    await expect(
+      billingService.addOrderItems(tenantBOwner, createdOrderIdForIsolation, {
+        items: [{ productId: drinkId, quantity: 1 }],
+      }),
+    ).rejects.toThrow(NotFoundException);
+    await expect(
+      billingService.dispatchKotForOrder(tenantBOwner, createdOrderIdForIsolation),
+    ).rejects.toThrow(NotFoundException);
+    await expect(
+      billingService.cancelOrder(tenantBOwner, createdOrderIdForIsolation, {
+        reason: "Cross-tenant attack",
+      }),
+    ).rejects.toThrow(NotFoundException);
+    await expect(
+      billingService.replaceBillItem(tenantBOwner, createdBillIdForIsolation, {
+        removedOrderItemId: "00000000-0000-4000-8000-000000000001",
+        replacementProductId: drinkId,
+        replacementQuantity: 1,
+        reason: "Cross-tenant attack",
+        paymentMethod: "CASH",
+      }),
+    ).rejects.toThrow(NotFoundException);
+    await expect(
+      schedulesService.updateSchedule(tenantBOwner, createdScheduleIdForIsolation, {
+        name: "Hijacked",
+      }),
+    ).rejects.toThrow(NotFoundException);
+    await expect(
+      staffOpsService.updateShiftRoster(tenantBOwner, createdRosterIdForIsolation, {
+        roleLabel: "Hijacked",
+      }),
+    ).rejects.toThrow(NotFoundException);
+    await expect(
+      staffOpsService.deleteShiftRoster(tenantBOwner, createdRosterIdForIsolation),
+    ).rejects.toThrow(NotFoundException);
 
     const delRes = await staffOpsService.deleteShiftRoster(owner, ros.roster.id);
     expect(delRes.deleted).toBe(true);
